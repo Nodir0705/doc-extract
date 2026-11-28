@@ -92,7 +92,17 @@ def augment(img: Image.Image, words: list[dict], rng: random.Random):
     if scale < 1.0:
         out = cv2.resize(out, (int(W * scale), int(H * scale)), interpolation=cv2.INTER_AREA)
         polys = polys * scale
-    ok, buf = cv2.imencode(".jpg", out[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, rng.randint(40, 95)])
+    # 8. Whole-photo rotation by 90/180/270 degrees. Real photos are often taken sideways or
+    #    upside down (34 of 163 real Uzbek photos are "sideways"); without this, synthetic data
+    #    never exposes the orientation problem. np.rot90 turns 90 deg counter-clockwise, which maps
+    #    a point (x, y) to (y, W - x), where W is the width BEFORE the turn.
+    if rng.random() < 0.3:
+        for _ in range(rng.choice([1, 2, 3])):
+            w_before = out.shape[1]
+            out = np.rot90(out)
+            polys = np.stack([polys[..., 1], w_before - polys[..., 0]], axis=-1)
+
+    ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(out[..., ::-1]), [cv2.IMWRITE_JPEG_QUALITY, rng.randint(40, 95)])
     out = cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1]   # OpenCV uses BGR, we keep RGB
 
     new_words = [{"text": wd["text"], "poly": np.round(p, 1).tolist()} for wd, p in zip(words, polys)]

@@ -21,9 +21,9 @@ from data_gen.render import find_font, render_receipt
 from schemas.checks import check_document
 from schemas.documents import Language
 
-# Sampling weights: more Uzbek, because that is our niche and the hardest part.
-LANG_WEIGHTS = {Language.UZ_LATN: 0.30, Language.UZ_CYRL: 0.20, Language.RU: 0.20,
-                Language.KO: 0.20, Language.EN: 0.10}
+# Project scope: Uzbek Latin, Russian, English (the languages of receipts in Uzbekistan).
+# Uzbek Latin gets the most weight: it is our niche and the least covered by public data.
+LANG_WEIGHTS = {Language.UZ_LATN: 0.45, Language.RU: 0.35, Language.EN: 0.20}
 
 
 def main() -> None:
@@ -49,8 +49,10 @@ def main() -> None:
             warnings = check_document(receipt)
             assert not warnings, f"generator produced inconsistent label: {warnings}"
 
-            clean, words = render_receipt(receipt, lang, rng, font)
-            photo, words = augment(clean, words, rng)
+            clean, words, segments = render_receipt(receipt, lang, rng, font)
+            # Augment words and segments together so both get the SAME geometric transform.
+            photo, boxes = augment(clean, words + segments, rng)
+            words, segments = boxes[:len(words)], boxes[len(words):]
 
             name = f"{i:06d}.jpg"
             Image.fromarray(photo).save(args.out / "images" / name, quality=95)
@@ -63,6 +65,7 @@ def main() -> None:
                 "lang": lang.value,
                 "label": receipt.model_dump(mode="json"),   # Decimal -> "20500", date -> "2026-11-28"
                 "words": words,
+                "segments": segments,
             }
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 

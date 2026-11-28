@@ -70,6 +70,7 @@ class Canvas:
     ink: int
     margin: int = 24
     words: list[dict] = field(default_factory=list)
+    segments: list[dict] = field(default_factory=list)   # one entry per drawn text run (a "line" for OCR)
 
     def __post_init__(self):
         self.img = Image.new("L", (self.width, 4000), 255)   # tall; cropped at the end
@@ -82,6 +83,7 @@ class Canvas:
         stroke = 1 if bold else 0
         self.draw.text((x, self.y), text, font=font, fill=self.ink, stroke_width=stroke, stroke_fill=self.ink)
         # Record a box for every word: offset = width of the text before this word.
+        first_word = len(self.words)
         start = 0
         for word in text.split(" "):
             if word:
@@ -90,6 +92,11 @@ class Canvas:
                 self.words.append({"text": word, "box": [round(x + offset + l), round(self.y + t),
                                                          round(x + offset + r), round(self.y + b)]})
             start += len(word) + 1
+        # The whole run (e.g. "Sana: 09.09.2026 15:04") = union of its word boxes.
+        boxes = [w["box"] for w in self.words[first_word:]]
+        if boxes:
+            self.segments.append({"text": text.strip(), "box": [min(b[0] for b in boxes), min(b[1] for b in boxes),
+                                                                max(b[2] for b in boxes), max(b[3] for b in boxes)]})
 
     def line(self, text: str, align: str = "left", big: bool = False, bold: bool = False) -> None:
         font = self.big if big else self.font
@@ -126,7 +133,7 @@ def find_font() -> str:
 
 
 def render_receipt(receipt: Receipt, lang: Language, rng: random.Random, font_path: str | None = None):
-    """Return (PIL image, list of word boxes)."""
+    """Return (PIL image, word boxes, segment boxes)."""
     L = LABELS[lang]
     cur = receipt.currency
     money_style = rng.randint(0, 3)
@@ -162,4 +169,4 @@ def render_receipt(receipt: Receipt, lang: Language, rng: random.Random, font_pa
     c.separator()
     c.line(L["thanks"], align="center")
 
-    return c.finish(), c.words
+    return c.finish(), c.words, c.segments

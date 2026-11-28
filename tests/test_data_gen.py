@@ -32,7 +32,7 @@ def test_korean_won_has_no_decimals():
 def test_boxes_stay_inside_image_after_augment(lang):
     rng = random.Random(1)
     receipt = make_receipt(rng, lang)
-    clean, words = render_receipt(receipt, lang, rng)
+    clean, words, _ = render_receipt(receipt, lang, rng)
     photo, new_words = augment(clean, words, rng)
     h, w = photo.shape[:2]
     assert len(new_words) == len(words)                 # no word lost
@@ -44,6 +44,36 @@ def test_boxes_stay_inside_image_after_augment(lang):
 def test_rendered_text_contains_the_total():
     rng = random.Random(3)
     receipt = make_receipt(rng, Language.KO)
-    _, words = render_receipt(receipt, Language.KO, rng)
+    _, words, segments = render_receipt(receipt, Language.KO, rng)
     text = " ".join(w["text"] for w in words)
     assert f"{int(receipt.total):,}" in text
+
+
+def test_segments_join_their_words():
+    rng = random.Random(5)
+    receipt = make_receipt(rng, Language.UZ_LATN)
+    _, words, segments = render_receipt(receipt, Language.UZ_LATN, rng)
+    assert " ".join(s["text"] for s in segments).split() == [w["text"] for w in words]
+
+
+def test_rot90_point_mapping_matches_numpy():
+    # A single bright pixel must land exactly where our formula says after np.rot90.
+    import numpy as np
+    img = np.zeros((4, 6), np.uint8)          # H=4, W=6
+    img[1, 4] = 255                           # pixel at x=4, y=1
+    rot = np.rot90(img)
+    y_new, x_new = map(int, np.argwhere(rot == 255)[0])
+    # formula for pixel CENTERS: (x + .5, y + .5) -> (y + .5, W - (x + .5))
+    assert (x_new + 0.5, y_new + 0.5) == (1 + 0.5, 6 - (4 + 0.5))
+
+
+def test_some_samples_are_rotated():
+    import numpy as np
+    shapes = []
+    for seed in range(20):
+        rng = random.Random(seed)
+        receipt = make_receipt(rng, Language.EN)
+        clean, words, _ = render_receipt(receipt, Language.EN, rng)
+        photo, _ = augment(clean, words, rng)
+        shapes.append(photo.shape[0] < photo.shape[1])     # landscape = receipt turned sideways
+    assert any(shapes) and not all(shapes)
