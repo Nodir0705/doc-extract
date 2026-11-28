@@ -24,6 +24,14 @@ class Currency(str, Enum):
     KRW = "KRW"
     USD = "USD"
     RUB = "RUB"
+    IDR = "IDR"   # Indonesian rupiah (CORD dataset)
+    MYR = "MYR"   # Malaysian ringgit (SROIE dataset)
+
+
+TAX_ID_DESCRIPTION = (
+    "Tax ID, digits only. Uzbekistan: STIR (9 digits, company) or PINFL (14 digits, "
+    "individual entrepreneur). Korea: business registration number (10 digits)."
+)
 
 
 class LineItem(BaseModel):
@@ -37,20 +45,40 @@ class Party(BaseModel):
     name: str = Field(description="Company or person name")
     tax_id: str | None = Field(
         default=None,
-        description="Tax ID: Uzbek STIR/INN (9 digits) or Korean business number (10 digits)",
+        description=TAX_ID_DESCRIPTION,
     )
     address: str | None = None
 
 
+class PaymentMethod(str, Enum):
+    CASH = "cash"
+    CARD = "card"
+    MIXED = "mixed"
+
+
+class FiscalInfo(BaseModel):
+    """Uzbek fiscal receipt fields (printed + inside the ofd.soliq.uz QR code)."""
+    fiscal_module: str | None = Field(default=None, description="Fiscal module ID, e.g. NA000000006920")
+    fiscal_sign: str | None = Field(default=None, description="Fiscal sign, 12 digits")
+    qr_url: str | None = None
+
+
 class Receipt(BaseModel):
     merchant_name: str
-    merchant_tax_id: str | None = None
+    merchant_tax_id: str | None = Field(default=None, description=TAX_ID_DESCRIPTION)
+    merchant_address: str | None = None
+    receipt_number: str | None = None
     date: dt.date | None = Field(default=None, description="Purchase date, ISO format YYYY-MM-DD")
+    time: dt.time | None = Field(default=None, description="Purchase time, HH:MM[:SS]")
     items: list[LineItem] = Field(default_factory=list)
     subtotal: Decimal | None = None
     tax: Decimal | None = Field(default=None, description="VAT / QQS amount")
+    service_charge: Decimal | None = Field(default=None, description="Service charge (restaurants)")
+    discount: Decimal | None = Field(default=None, description="Total discount as a POSITIVE number")
     total: Decimal = Field(description="Final amount paid")
     currency: Currency | None = None
+    payment_method: PaymentMethod | None = None
+    fiscal: FiscalInfo | None = None
 
 
 class Invoice(BaseModel):

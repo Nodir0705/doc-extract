@@ -42,20 +42,28 @@ def check_document(doc: Receipt | Invoice) -> list[str]:
         if not any(abs(items_total - c) <= TOLERANCE * max(c, Decimal("1")) for c in candidates):
             warnings.append(f"items sum to {items_total}, which matches neither subtotal nor total")
 
-    if doc.subtotal is not None and tax is not None:
-        if abs(doc.subtotal + tax - doc.total) > TOLERANCE * max(doc.total, Decimal("1")):
-            # Many receipts show tax that is already included in the total, so check that too.
-            if abs(doc.subtotal - doc.total) > TOLERANCE * max(doc.total, Decimal("1")):
-                warnings.append(f"subtotal {doc.subtotal} + tax {tax} != total {doc.total}")
+    if doc.subtotal is not None:
+        extra = Decimal("0")
+        if isinstance(doc, Receipt):
+            extra = (doc.service_charge or 0) - (doc.discount or 0)
+        tol = TOLERANCE * max(doc.total, Decimal("1"))
+        tax_added = doc.subtotal + (tax or 0) + extra      # tax printed on top of subtotal
+        tax_included = doc.subtotal + extra                # tax already inside the prices
+        if abs(tax_added - doc.total) > tol and abs(tax_included - doc.total) > tol:
+            warnings.append(f"subtotal {doc.subtotal} + tax {tax} + service/discount {extra} "
+                            f"!= total {doc.total}")
 
     if isinstance(doc, Invoice):
-        for role, party in (("seller", doc.seller), ("buyer", doc.buyer)):
-            if party.tax_id and not _valid_tax_id(party.tax_id):
-                warnings.append(f"{role}.tax_id '{party.tax_id}' is not 9 (UZ) or 10 (KR) digits")
+        tax_ids = {"seller.tax_id": doc.seller.tax_id, "buyer.tax_id": doc.buyer.tax_id}
+    else:
+        tax_ids = {"merchant_tax_id": doc.merchant_tax_id}
+    for field_name, tax_id in tax_ids.items():
+        if tax_id and not _valid_tax_id(tax_id):
+            warnings.append(f"{field_name} '{tax_id}' is not 9/14 (UZ STIR/PINFL) or 10 (KR) digits")
 
     return warnings
 
 
 def _valid_tax_id(tax_id: str) -> bool:
     digits = tax_id.replace("-", "").replace(" ", "")
-    return digits.isdigit() and len(digits) in (9, 10)
+    return digits.isdigit() and len(digits) in (9, 10, 14)
