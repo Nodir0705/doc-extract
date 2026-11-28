@@ -9,3 +9,5 @@ data/raw/
 data/real/
 mlruns/
 wandb/
+models/
+results/

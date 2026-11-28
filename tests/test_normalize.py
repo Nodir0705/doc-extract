@@ -65,3 +65,47 @@ def test_parse_date_monthfirst():
 @pytest.mark.parametrize("text", [None, "", "no date here", "99/99/2026"])
 def test_parse_date_garbage(text):
     assert parse_date(text) is None
+
+
+from eval.text_metrics import levenshtein
+
+
+@pytest.mark.parametrize("a, b, d", [("", "", 0), ("abc", "abc", 0), ("abc", "", 3), ("ЖАМИ", "XAMN", 4),
+                                     ("우리동네", "우리등네", 1), ("kitten", "sitting", 3)])
+def test_levenshtein(a, b, d):
+    assert levenshtein(a, b) == d == levenshtein(b, a)
+
+
+def test_homoglyphs_are_different_characters():
+    # Cyrillic А (U+0410) looks exactly like Latin A (U+0041) but is a different character.
+    assert "\u0410" != "A" and levenshtein("ЖАМИ", "XAMN") == 4
+
+
+from engines.base import OCRLine
+from eval.text_metrics import line_cer
+
+
+def _box(x0, y0, x1, y1):
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+def test_padded_detector_box_still_matches_tight_label():
+    # Regression test: a 47x29 detector box around a 37x16 label box (real case, image 036).
+    label = [{"text": "3.51", "poly": _box(579, 260, 616, 276)}]
+    pred = [OCRLine(text="3.51", poly=_box(573, 252, 620, 281), score=1.0)]
+    assert line_cer(label, pred)["cer"] == 0.0
+
+
+def test_split_detection_is_joined_left_to_right():
+    label = [{"text": "Sana: 09.09.2026", "poly": _box(0, 0, 200, 20)}]
+    pred = [OCRLine("09.09.2026", _box(80, 0, 200, 20), 1.0), OCRLine("Sana:", _box(0, 0, 70, 20), 1.0)]
+    assert line_cer(label, pred)["cer"] == 0.0
+
+
+from eval.text_metrics import substring_distance
+
+
+@pytest.mark.parametrize("pattern, text, d", [("keks", "1 keks pishiriq 32000", 0), ("keks", "1 kеks", 1),
+                                              ("abc", "", 3), ("non", "NON", 3), ("latte", "latle 300ml", 1)])
+def test_substring_distance(pattern, text, d):
+    assert substring_distance(pattern, text) == d
