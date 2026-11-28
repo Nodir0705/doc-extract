@@ -1,0 +1,17 @@
+[project]
+name = "doc-extract"
+version = "0.1.0"
+description = "Multilingual (UZ/RU/KO/EN) document extraction: classic OCR vs VLM vs fine-tuned VLM"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.14.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
