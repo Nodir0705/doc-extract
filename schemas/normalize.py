@@ -81,7 +81,8 @@ def parse_date(text: str | None, dayfirst: bool = True):
             return _make_date(int(m[3]), _MONTHS[m[1]], int(m[2]))
 
     # 28/11/2026, 28-11-26, 28.11.2026 (ambiguous: day or month first)
-    if m := re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b", s):
+    # the year may be glued to a time: "25/11/202620:38:51" (no space) -> year 2026, then "20:38"
+    if m := re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?:\b|(?=\d{1,2}[:.]\d{2}))", s):
         a, b, y = int(m[1]), int(m[2]), int(m[3])
         first, second = (_make_date(y, b, a), _make_date(y, a, b)) if dayfirst else \
                         (_make_date(y, a, b), _make_date(y, b, a))

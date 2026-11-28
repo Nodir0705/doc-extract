@@ -1,0 +1,120 @@
+"""Rule tests built from REAL rows seen on Uzbek receipts (see the error analysis)."""
+
+from decimal import Decimal
+
+from engines.base import OCRLine
+from engines.extract_rules import amounts_in, extract
+
+
+def receipt(*rows: str):
+    """Build OCR lines from rows like 'Chek | 36785' (cells split by ' | ')."""
+    lines = []
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row.split(" | ")):
+            x, y = 300 * c, 30 * r
+            lines.append(OCRLine(cell, [[x, y], [x + 200, y], [x + 200, y + 20], [x, y + 20]], 1.0))
+    return extract(lines)
+
+
+def test_amounts_skip_percent_and_ids():
+    assert amounts_in("sh.j. QQS 12% 3 214,29") == [Decimal("3214.29")]
+    assert amounts_in("RRN 632808679925") == []
+
+
+def test_total_on_next_row_and_ocr_typo():
+    r = receipt("1 Ikkinchi navli un", "1.000 Kg × 15 700.00 | 15 700.00", "Jami", "Javob kodi: 000",
+                "To'lov uchun jani", "15 700.00 | UZS")
+    assert r.total == Decimal("15700")
+
+
+def test_total_falls_back_to_payment():
+    r = receipt("Chizburger | 1 x 44000 | 44000", "BANKCARD (HUMO - VISA) | 44000.00")
+    assert r.total == Decimal("44000")
+
+
+def test_fiscal_sign_with_ocr_confusion():
+    r = receipt("Jami | 6 900", "FIskal beIgI: 045133448457 | Serlya raqami: 100075")
+    assert r.fiscal.fiscal_sign == "045133448457"
+
+
+def test_receipt_number_prefers_raqami_and_skips_shop_counter():
+    r = receipt("savdo ChekI: 309 | 20-11-2026 | 13:56", "Jami | 6 900", "Chek raqami: 289471")
+    assert r.receipt_number == "289471"
+
+
+def test_receipt_number_not_a_date_fragment():
+    r = receipt("Sana va vaqt | 04-11-2026 13:47", "Chek | 04-11-2026", "Jami | 100")
+    assert r.receipt_number is None
+
+
+def test_price_times_qty_equals_total():
+    r = receipt("1.SUV GAZLANMAGAN 1,5L ZAMIN", "BC:4780044573864 | Narxi: 3'400.00*1Wt.=3'400.00s0'm",
+                "BANK CARD =3'400.00")
+    assert [(i.name, i.total_price) for i in r.items] == [("SUV GAZLANMAGAN 1,5L ZAMIN", Decimal("3400"))]
+
+
+def test_sale_total_row_is_not_an_item():
+    r = receipt("2. Аллохол таб №50", "(10/50)× 18000 | = 3 600", "Savdo: | 3600", "To'landi: | 3600")
+    assert [i.name for i in r.items] == ["Аллохол таб №50"]
+
+
+def test_clean_name_keeps_decimal_numbers():
+    from engines.extract_rules import _clean_name
+    assert _clean_name("1.SUV GAZLANMAGAN") == "SUV GAZLANMAGAN"
+    assert _clean_name("2. Аллохол таб") == "Аллохол таб"
+    assert _clean_name("1.5L Water") == "1.5L Water"
+
+
+def test_number_finder_separators():
+    assert amounts_in("Narxi: 20'350.00") == [Decimal("20350.00")]        # apostrophe thousands
+    assert amounts_in("QQS s12 0") == [Decimal("12"), Decimal("0")]       # space + 1 digit = two numbers
+    assert amounts_in("JAMI 20 500") == [Decimal("20500")]                # space + 3 digits = one number
+    assert amounts_in("dona 1,00 x 44578,31 =") == [Decimal("1.00"), Decimal("44578.31")]
+
+
+def test_vat_first_amount_after_keyword_and_without_vat():
+    r = receipt("Suv | 3'400.00", "QQS JAMI 12.0%=739.29 | 00.006.9= IW", "JAMI =6'900.00")
+    assert r.tax == Decimal("739.29") and r.total == Decimal("6900")
+    assert receipt("Un | 15 700.00", "QQS s12 | 0", "Jami | 15 700.00").tax == Decimal(0)
+
+
+def test_tax_id_not_merged_with_next_number():
+    assert receipt("STIR: 200992329 NKM S/R: 10003547", "Jami | 100").merchant_tax_id == "200992329"
+
+
+def test_total_cell_next_to_vat_cell():
+    r = receipt("Suv | 1*20'400.00=20'400.00", "QQS JAMI 12.0%=2'185.72 | JAMI =20'400.00", "CASHLESS =20'400.00")
+    assert r.total == Decimal("20400") and r.payment_method.value == "card"
+
+
+def test_russian_total_and_declined_card_word():
+    r = receipt("Hydrolife suv 1,5 л | 1*6,000=6,000", "ОБЩИЙ | 6,000", "Тип банковской карты | Личная | 6,000")
+    assert r.total == Decimal("6000") and r.payment_method.value == "card"
+
+
+def test_repeated_amount_fallback():
+    r = receipt("Pizza | 65 000 so'm", ":IWr | 65 000 so'm", "Terminal | 65 000 s0'm")
+    assert r.total == Decimal("65000")
+
+
+def test_kfc_combo_total_with_unlabeled_vat_and_surcharges():
+    r = receipt("ЧИЗБУРГЕР ЛАНЧ БОКС | 44000.00", "12% | 4714.29", "COCA-COLA 0.4 | +8800.00",
+                "Umumiy to'lov: | 4714.29 | 44000.00")
+    assert r.total == Decimal("44000")
+    assert [(i.name, i.total_price) for i in r.items] == [("ЧИЗБУРГЕР ЛАНЧ БОКС", Decimal("44000"))]
+
+
+def test_pharmacy_name_skips_garbled_manufacturer_line():
+    r = receipt("1. Шприц 5мл Хелф Лайн", "Иsпlab chigarиvchi Хелф лайн", "MK 0108908001750981",
+                "(1/1)×500 | =500", "To'landi: | 500")
+    assert [i.name for i in r.items] == ["Шприц 5мл Хелф Лайн"]
+
+
+def test_date_glued_to_time_and_serial_number_ignored():
+    r = receipt("STIR: 202099756 | S/N:STS-20221117-001018", "SAVDO CHEKI N 292 | 25/11/202620:38:51", "JAMI | 3590")
+    assert str(r.date) == "2026-11-25" and str(r.time) == "20:38:51"
+
+
+def test_registration_date_is_not_the_receipt_date():
+    r = receipt("RO'YXATDAN O'TGAN SANASI: | 19-12-2022", "CHEK VAQTI: | 16-10-2026/07:26", "JAMI | 100")
+    assert str(r.date) == "2026-10-16"

@@ -27,6 +27,7 @@ class OCRLine:
 class OCRResult:
     lines: list[OCRLine] = field(default_factory=list)
     latency_ms: float = 0.0
+    rotation: int = 0                # clockwise degrees applied to make the page upright
 
     @property
     def text(self) -> str:

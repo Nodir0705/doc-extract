@@ -23,10 +23,12 @@ Rejected after measuring:
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
 from engines.base import OCRLine, OCRResult
+from engines.orient import upright
 from engines.postprocess import fix_mixed_script
 
 REC_CONFIGS = {
@@ -39,14 +41,15 @@ DET_SIZES = {"tiny": ModelType.TINY, "small": ModelType.SMALL, "medium": ModelTy
 
 class PPOCREngine:
     def __init__(self, rec: str = "cyrillic", det: str = "small", angle_cls: bool = True,
-                 fix_script: bool = True, coreml: bool = False, overrides: dict | None = None):
+                 fix_script: bool = True, coreml: bool = False, auto_orient: bool = False,
+                 overrides: dict | None = None):
         if rec not in REC_CONFIGS:
             raise ValueError(f"rec must be one of {list(REC_CONFIGS)}")
         if det not in DET_SIZES:
             raise ValueError(f"det must be one of {list(DET_SIZES)}")
-        self.rec, self.fix_script = rec, fix_script
+        self.rec, self.fix_script, self.auto_orient, self.angle_cls = rec, fix_script, auto_orient, angle_cls
         self.name = f"ppocrv6-{det}-det+{rec}-rec" + ("+cls" if angle_cls else "") + \
-                    ("+fix" if fix_script else "") + ("+coreml" if coreml else "")
+                    ("+fix" if fix_script else "") + ("+coreml" if coreml else "") + ("+orient" if auto_orient else "")
         params = {
             "Global.log_level": "warning",
             "Global.use_cls": angle_cls,
@@ -60,10 +63,15 @@ class PPOCREngine:
         self._ocr = RapidOCR(params=params)
 
     def read_text(self, image: np.ndarray | str | Path) -> OCRResult:
-        if isinstance(image, Path):
-            image = str(image)
+        if isinstance(image, (str, Path)):
+            image = cv2.imread(str(image))
         t0 = time.perf_counter()
-        out = self._ocr(image)
+        rotation = 0
+        if self.auto_orient:
+            image, rotation = upright(image, self._ocr)
+        # Pass every switch explicitly: RapidOCR's call options are STICKY (a call with
+        # use_rec=False changes the engine's settings for all later calls).
+        out = self._ocr(image, use_det=True, use_cls=self.angle_cls, use_rec=True)
         latency = (time.perf_counter() - t0) * 1000
         lines = []
         if out.boxes is not None:
@@ -71,7 +79,7 @@ class PPOCREngine:
                 if self.fix_script:
                     text = fix_mixed_script(text)
                 lines.append(OCRLine(text=text, poly=np.asarray(box).tolist(), score=float(score), model=self.rec))
-        return OCRResult(lines=lines, latency_ms=latency)
+        return OCRResult(lines=lines, latency_ms=latency, rotation=rotation)
 
 
 if __name__ == "__main__":

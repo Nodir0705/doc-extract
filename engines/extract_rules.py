@@ -1,0 +1,392 @@
+"""Rule-based field extraction: upright OCR rows -> Receipt.
+
+Written for PATTERNS seen across shops, not for one shop's layout:
+- keywords in Uzbek Latin, Russian and English ("JAMI", "ИТОГО", "TOTAL", "To'landi", ...)
+- the value sits in the same row (right cell) or, if the row has none, in the next row
+- totals are VOTED: every total-keyword row proposes an amount; the most common one wins,
+  so one misread row cannot decide the answer
+- items are found by their "quantity x price" line; the name is the nearest text row above it
+"""
+
+import datetime as dt
+import re
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+
+from engines.layout import Row, group_rows
+from schemas.documents import Currency, FiscalInfo, LineItem, PaymentMethod, Receipt
+from schemas.normalize import parse_amount, parse_date
+
+# ------------------------------------------------------------------ text helpers
+
+_APOSTROPHES = re.compile(r"[’ʻʼ`'‘]")
+
+
+def kw(text: str) -> str:
+    """Keyword form: lower case, apostrophes removed ("To'landi" / "Toʻlandi" -> "tolandi")."""
+    return _APOSTROPHES.sub("", text.lower())
+
+
+# A number is EITHER digit groups joined by a thousands separator that is followed by EXACTLY
+# 3 digits ("20 500", "20'350.00", "1,071") OR a plain run of digits ("15700.00", "44578,31").
+# So "12 0" is two numbers (12 and 0), never 120; and "20'350.00" is one number, never 20 + 350.
+# \u00a0 / \u202f are no-break spaces (written as escapes so they stay visible in the source).
+_NUMBER = re.compile(r"(?<!\d)(?:\d{1,3}(?:[   '’.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)")
+
+
+def amounts_in(text: str) -> list[Decimal]:
+    """All money-looking numbers in a text, left to right.
+
+    Skipped: percentages ("12%") and long digit runs without decimals (IDs, card and phone numbers).
+    """
+    out = []
+    for m in _NUMBER.finditer(text):
+        token = m.group().strip()
+        if text[m.end():m.end() + 1] == "%":
+            continue
+        n_digits = sum(ch.isdigit() for ch in token)
+        if n_digits >= 9 and not re.search(r"[.,]\d{1,2}$", token):
+            continue
+        value = parse_amount(token)
+        if value is not None:
+            out.append(value)
+    return out
+
+
+def _has(text: str, words: tuple[str, ...]) -> bool:
+    """Whole-word match. A trailing * matches a word STEM, for Russian endings: "карт*" matches
+    карта / карты / картой."""
+    t = kw(text)
+    for w in words:
+        stem = w.endswith("*")
+        pat = re.escape(w.rstrip("*")) + ("" if stem else r"(?![^\W\d_])")
+        if re.search(rf"(?<![^\W\d_]){pat}", t):
+            return True
+    return False
+
+
+# "jani", "jam1": the same word as OCR often misreads it (m<->n, i<->1)
+TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", "tolov qilish", "umumiy tolov",
+               "jami", "jani", "jam1", "jam", "итого", "итог", "всего", "к оплате", "общий", "общая сумма",
+               "total", "grand total")
+VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
+NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "qaytim", "сдача", "change")
+HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "чек", "receipt",
+                "manzil", "адрес", "tel", "тел", "kassir", "кассир", "tax id")
+NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
+                           "terminal", "karta", "naqd", "naqdsiz", "uzcard", "humo", "visa", "savdo", "bank",
+                           "card", "qaytim", "chegirma", "smena", "kassa", "operatsiya", "javob", "versiyasi",
+                           "fiskal", "fm", "seriya", "остаток", "сдача", "скидка", "bankcard", "keshbek")
+CARD_WORDS = ("naqdsiz", "karta", "bank kartasi", "plastik", "uzcard", "humo", "visa", "mastercard",
+              "bankcard", "cashless", "card", "безнал*", "карт*", "банковск*")
+CASH_WORDS = ("naqd", "naqd pul", "налич*", "cash")
+LEGAL_MARKERS = ("mchj", "m.ch.j", "ooo", "ооо", "xk", "yatt", "ип", "ip", "aj", "llc", "chp", "xususiy")
+
+# ------------------------------------------------------------------ single fields
+
+
+def _total(rows: list[Row]) -> Decimal | None:
+    """Vote over total-keyword CELLS (a row may hold "QQS JAMI ...=2'185.72 | JAMI =20'400.00",
+    so keywords are checked per cell, not per row). Fallbacks: cash + card paid; then the largest
+    amount printed at least twice (fiscal receipts repeat the total: total, paid, card slip)."""
+    votes: Counter = Counter()
+    for i, row in enumerate(rows):
+        for c, cell in enumerate(row.cells):
+            if not _has(cell.text, TOTAL_WORDS) or _has(cell.text, NOT_TOTAL):
+                continue
+            values = [v for v in amounts_in(cell.text) if v > 0]
+            if not values:                                     # value(s) in the next cells of the row
+                values = [v for nxt_cell in row.cells[c + 1:] if not _has(nxt_cell.text, VAT_WORDS)
+                          for v in amounts_in(nxt_cell.text) if v > 0]
+                # "Umumiy to'lov: | 9428.57 | 88000.00": the VAT lost its label to the next row.
+                # VAT is always a fraction of the total, so of several amounts the LARGEST is the total.
+                values = [max(values)] if values else []
+            nxt = rows[i + 1].text if i + 1 < len(rows) else ""
+            if not values and sum(ch.isalpha() for ch in nxt) <= 4:   # "To'lov uchun jami" / "29 000.00 UZS"
+                values = [v for v in amounts_in(nxt) if v > 0]
+            if values:
+                votes[values[-1] if len(values) == 1 else values[0]] += 1
+    if votes:
+        top = max(votes.values())
+        return max(v for v, n in votes.items() if n == top)
+    paid = _paid(rows)
+    if paid["cash"] + paid["card"]:
+        return paid["cash"] + paid["card"]
+    seen = Counter(v for row in rows for v in set(amounts_in(row.text)) if v >= 100)
+    repeated = [v for v, n in seen.items() if n >= 2]
+    return max(repeated) if repeated else None
+
+
+def _vat_amount(text: str) -> Decimal | None:
+    """First amount AFTER the VAT keyword ('QQS JAMI 12.0%=739.29' -> 739.29, not a later number).
+    'QQS siz' / 'без НДС' (= without VAT) -> 0."""
+    t = kw(text)
+    if re.search(r"qqs\s*s[i1l][z2]|без\s*ндс|ққс\s*сиз", t):
+        return Decimal(0)
+    m = re.search(r"qqs|ққс|ндс|vat", t)
+    values = amounts_in(text[m.end():]) if m else amounts_in(text)
+    return values[0] if values else None
+
+
+def _vat(rows: list[Row], total_row: int) -> Decimal | None:
+    total_vat, last = None, None
+    for i, row in enumerate(rows):
+        if not _has(row.text, VAT_WORDS):
+            continue
+        v = _vat_amount(row.text)
+        nxt = rows[i + 1].text if i + 1 < len(rows) else ""
+        if v is None and sum(ch.isalpha() for ch in nxt) <= 4:
+            vals = amounts_in(nxt)
+            v = vals[0] if vals else None
+        if v is None:
+            continue
+        if _has(row.text, ("jami", "итого", "всего", "total", "jam")) or i >= total_row:
+            total_vat = v                                  # the receipt-level VAT line
+        last = v
+    return total_vat if total_vat is not None else last
+
+
+SALE_DATE_WORDS = ("chek vaqti", "vaqt", "sana", "дата", "время", "date")
+OTHER_DATE_WORDS = ("royxatdan", "otgan", "ishlab chiqarilgan", "yaroqlilik", "amal qilish", "регистрац",
+                    "годен", "срок", "изготов", "exp", "registered")
+
+
+def _date_time(rows: list[Row]) -> tuple[dt.date | None, dt.time | None]:
+    """Receipt date. Rows naming another date (cash-register registration, production, expiry)
+    are skipped; rows with sale-time words are preferred; among the rest the most frequent
+    date wins (ties -> latest). Time = HH:MM[:SS] right after the date's year."""
+    found = []                                            # (preferred?, date, time)
+    for row in rows:
+        if _has(row.text, OTHER_DATE_WORDS):
+            continue
+        d = parse_date(row.text)
+        if not d or not 2015 <= d.year <= 2035:             # "2043-01-06" is a misread, not a date
+            continue
+        tail = row.text.split(str(d.year), 1)[-1]
+        m = re.search(r"([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.]([0-5]\d))?(?!\d)", tail)
+        t = dt.time(int(m[1]), int(m[2]), int(m[3] or 0)) if m else None
+        found.append((_has(row.text, SALE_DATE_WORDS), d, t))
+    if not found:
+        return None, None
+    pool = [f for f in found if f[0]] or found
+    counts = Counter(d for _, d, _ in pool)
+    best = max(counts, key=lambda d: (counts[d], d))
+    return best, next(t for _, d, t in pool if d == best)
+
+
+def _tax_id(rows: list[Row]) -> str | None:
+    for i, row in enumerate(rows):
+        if not _has(row.text, ("stir", "inn", "инн", "стир", "jshshr", "pinfl", "tax id", "tin")):
+            continue
+        for text in (row.text, rows[i + 1].text if i + 1 < len(rows) else ""):
+            tokens = re.findall(r"\d+", text)
+            for tok in tokens:                             # "STIR: 200992329 NKM S/R: 10003547"
+                if len(tok) in (9, 14):
+                    return tok
+            for a in range(len(tokens)):                   # spaced printing "317 098 869 700 15"
+                joined = ""
+                for b in range(a, len(tokens)):
+                    joined += tokens[b]
+                    if len(joined) in (9, 14):
+                        return joined
+                    if len(joined) > 14:
+                        break
+    return None
+
+
+def _receipt_number(rows: list[Row]) -> str | None:
+    """'Chek | 36785', 'Check raqami | 2201', 'Chek raqami: 289471', 'Чек № 92292'.
+    Skips the shop's own counter ('savdo cheki') and date fragments ('04' of '04-11-2026')."""
+    best = None
+    for row in rows:
+        t = kw(row.text)
+        if re.search(r"savdo\s*cheki?|chek-invoys", t):
+            continue
+        m = re.search(r"(?:chek|check|чек|receipt)\s*(raqami|номер)?\s*(?:no\.?|#|№|n)?\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
+        if m and (best is None or m[1]):              # a row that says "raqami" wins
+            best = m[2]
+            if m[1]:
+                break
+    return best
+
+
+def _fiscal(rows: list[Row]) -> FiscalInfo | None:
+    text = " ".join(r.text for r in rows)
+    module = re.search(r"\bFM\s*(?:ID|raqam[il1])?\s*[:№]?\s*([A-Z]{2}\d{10,14})", text, re.I)
+    # "Fiskal imzo", "Fiskal belgi", "FIskal beIgI" (OCR confuses I, l and 1), "FB:", "FP", "ФП"
+    sign = re.search(r"(?:\bFB|\bFP|ФП|f[il1]skal\s*(?:imzo|be[il1I]g[il1I]))\s*[:№]?\s*(\d{10,14})", text, re.I)
+    if not (module or sign):
+        return None
+    return FiscalInfo(fiscal_module=module[1] if module else None, fiscal_sign=sign[1] if sign else None)
+
+
+def _merchant(rows: list[Row]) -> str:
+    top = rows[:8]
+    for row in top:                                       # a legal-entity name is the safest signal
+        if _has(row.text, LEGAL_MARKERS):
+            return row.text.strip()
+    for row in top[:4]:                                   # else: first row that looks like a name
+        letters = sum(ch.isalpha() for ch in row.text)
+        if letters >= 3 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS):
+            return row.text.strip()
+    return ""
+
+
+def _paid(rows: list[Row]) -> dict[str, Decimal]:
+    """Largest amount on a card-payment row and on a cash-payment row (0 if none)."""
+    paid = {"card": Decimal(0), "cash": Decimal(0)}
+    for row in rows:
+        values = amounts_in(row.text)
+        if not values or values[-1] <= 0 or _has(row.text, ("qaytim", "сдача", "change", "остаток")):
+            continue
+        if _has(row.text, CARD_WORDS):
+            paid["card"] = max(paid["card"], values[-1])
+        elif _has(row.text, CASH_WORDS):
+            paid["cash"] = max(paid["cash"], values[-1])
+    return paid
+
+
+def _payment(rows: list[Row]) -> PaymentMethod | None:
+    paid = _paid(rows)
+    if not paid["card"] and not paid["cash"]:
+        # "Karta turi | Shaxsiy karta" with the amount on another row: the words alone decide
+        if any(_has(r.text, CARD_WORDS) and not _has(r.text, ("naqd",)) for r in rows):
+            return PaymentMethod.CARD
+    if paid["card"] and paid["cash"]:
+        return PaymentMethod.MIXED
+    if paid["card"]:
+        return PaymentMethod.CARD
+    if paid["cash"]:
+        return PaymentMethod.CASH
+    return None
+
+# ------------------------------------------------------------------ items
+
+# quantity (maybe "(10/30)" or "1,00"), optional unit word, x/×/х/*, unit price
+QTY_PRICE = re.compile(r"(?P<qty>\(\d+/\d+\)|\d+(?:[.,]\d+)?)\s*(?:[^\W\d_]{1,6}\.?\s*)?[x×хX*]\s*[$€£]?\s*"
+                       r"(?P<price>\d(?:[\d  .,]*\d)?)")
+
+
+# "Narxi: 3'400.00*1Wt.=3'400.00" : unit price * quantity = line total (the reverse order)
+PRICE_QTY_TOTAL = re.compile(r"(?P<price>\d[\d' \u00a0.,]*\d)\s*\*\s*(?P<qty>\d+(?:[.,]\d+)?)\s*[^\W\d_]*\.?\s*="
+                             r"\s*(?P<total>\d[\d' \u00a0.,]*\d)")
+
+
+def _qty(text: str) -> Decimal | None:
+    try:
+        if text.startswith("("):
+            a, b = text.strip("()").split("/")
+            return Decimal(a) / Decimal(b)
+        return Decimal(text.replace(",", "."))            # quantities use a decimal mark, never thousands
+    except (InvalidOperation, ValueError, ZeroDivisionError):
+        return None
+
+
+# Long noise words are matched FUZZILY: OCR turns "Ishlab chiqaruvchi" (manufacturer) into
+# "Иsпlab chigarиvchi" or "1hiab сhидапивсhi", which exact matching misses.
+FUZZY_NOISE = ("ishlab", "chiqaruvchi", "производитель", "shtrixkod")
+NUMBERED = re.compile(r"^\s*\d{1,3}[.)]\s*\S")          # "1. Аллохол", "2.MUZ. VANIL"
+
+
+def _fuzzy_noise(text: str) -> bool:
+    from eval.text_metrics import substring_distance
+    t = kw(text)
+    return any(substring_distance(w, t) <= len(w) // 3 for w in FUZZY_NOISE)
+
+
+def _is_name_row(row: Row) -> bool:
+    letters = sum(ch.isalpha() for ch in row.text)
+    return letters >= 2 and not _has(row.text, NOISE_WORDS + HEADER_WORDS + TOTAL_WORDS) \
+        and not QTY_PRICE.search(row.text) and not _fuzzy_noise(row.text)
+
+
+def _find_name(rows: list[Row], i: int, used: set, window: int = 4) -> str:
+    """Name for the item whose price is on row i: the nearest NUMBERED row above wins;
+    otherwise the nearest plain name row."""
+    candidates = [j for j in range(i - 1, max(-1, i - 1 - window), -1) if j not in used and _is_name_row(rows[j])]
+    if not candidates:
+        return ""
+    j = next((j for j in candidates if NUMBERED.match(rows[j].text)), candidates[0])
+    used.add(j)
+    return _clean_name(max((x.text for x in rows[j].cells), key=lambda t: sum(ch.isalpha() for ch in t)))
+
+
+def _clean_name(text: str) -> str:
+    # "1. Аллохол" / "1.SUV" -> name; but keep "1.5L Water" (a digit after the dot = a number)
+    return re.sub(r"^\s*\d{1,3}(?:[.)](?!\d)\s*|\s+)", "", text).strip()
+
+
+def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> list[LineItem]:
+    items, used = [], set()
+    for i, row in enumerate(rows[:total_row]):
+        for c, cell in enumerate(row.cells):
+            r = PRICE_QTY_TOTAL.search(cell.text)
+            if r and parse_amount(r["total"]) is not None:
+                name = _find_name(rows, i, used, window=2)
+                items.append(LineItem(name=name or "?", quantity=_qty(r["qty"]),
+                                      unit_price=parse_amount(r["price"]), total_price=parse_amount(r["total"])))
+                used.add(i)
+                break
+            m = QTY_PRICE.search(cell.text)
+            if not m:
+                continue
+            qty, price = _qty(m["qty"]), parse_amount(m["price"])
+            if price is None:
+                continue
+            # line total: "= 5 333.33" in this cell or the next one; else next cell; else "Narx" row
+            line_total = None
+            after = cell.text[m.end():]
+            rest = [x.text for x in row.cells[c + 1:]]
+            if "=" in after and amounts_in(after.split("=", 1)[1]):
+                line_total = amounts_in(after.split("=", 1)[1])[0]
+            elif rest and amounts_in(rest[0]):
+                line_total = amounts_in(rest[0])[0]
+            elif i + 1 < len(rows) and _has(rows[i + 1].left, ("narx", "summa", "сумма", "стоимость")):
+                vals = amounts_in(rows[i + 1].text)
+                line_total = vals[-1] if vals else None
+            if line_total is None and qty is not None:
+                line_total = (qty * price).quantize(Decimal("0.01"))
+            # name: same row's text before the match, else nearest unused name row above
+            name = _clean_name(cell.text[:m.start()]) if sum(ch.isalpha() for ch in cell.text[:m.start()]) >= 3 else ""
+            if not name:
+                name = _find_name(rows, i, used)
+            if line_total is not None:
+                items.append(LineItem(name=name or "?", quantity=qty, unit_price=price, total_price=line_total))
+            used.add(i)
+            break
+    # compact style "Sut 1L ........ 13 500" (no quantity line)
+    for i, row in enumerate(rows[:total_row]):
+        if i in used or len(row.cells) < 2 or not _is_name_row(Row(cells=row.cells[:-1])):
+            continue
+        if row.cells[-1].text.strip().startswith("+"):          # "+8800.00": combo surcharge, not an item
+            continue
+        vals = amounts_in(row.cells[-1].text)
+        if total and vals and vals[0] > total:                  # an item can't cost more than the total
+            continue
+        if len(vals) == 1 and vals[0] > 0 and not amounts_in(" ".join(c.text for c in row.cells[:-1])):
+            items.append(LineItem(name=_clean_name(" ".join(c.text for c in row.cells[:-1])),
+                                  total_price=vals[0]))
+    return items
+
+# ------------------------------------------------------------------ main
+
+
+def extract(lines, currency: Currency | None = None) -> Receipt:
+    rows = group_rows(lines)
+    total = _total(rows)
+    total_row = next((i for i, r in enumerate(rows) if _has(r.text, TOTAL_WORDS) and not _has(r.text, NOT_TOTAL)),
+                     len(rows))
+    date, time_ = _date_time(rows)
+    return Receipt(
+        merchant_name=_merchant(rows),
+        merchant_tax_id=_tax_id(rows),
+        receipt_number=_receipt_number(rows),
+        date=date,
+        time=time_,
+        items=_items(rows, total_row, total),
+        tax=_vat(rows, total_row),
+        total=total if total is not None else Decimal(0),   # schema requires a total; 0 = "not found"
+        currency=currency,
+        payment_method=_payment(rows),
+        fiscal=_fiscal(rows),
+    )
