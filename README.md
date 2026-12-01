@@ -36,6 +36,34 @@ What moved the numbers (each change measured on its own):
 Recognizer choice on synthetic receipts (CER, lower is better): PP-OCRv5 Cyrillic 1.6% overall
 (en 1.2%, ru 2.7%, uz-Latn 0.9%) vs PP-OCRv6 17.8% (cannot output Cyrillic at all).
 
+## Evaluation protocol (dev / sealed test)
+
+Rules are written ONLY from failures on **dev** data. **Test** data is never inspected: its
+per-receipt results are deleted after scoring and only aggregate numbers are kept. Test is
+measured once before and once after an optimization round, and both numbers are reported.
+
+| Set | Role | Split rule |
+|---|---|---|
+| Uzbek fiscal receipts (72 photos / 51 receipts) | dev (already inspected, in-sample) | dataset author's split |
+| SROIE dev (283 receipts / 105 shops) | dev | hash of normalized **shop** name |
+| CORD validation (98 receipts) | dev | official CORD split |
+| **SROIE test (428 receipts / 113 shops)** | **sealed test** | no shop appears in both halves |
+| **CORD test (95 receipts)** | **sealed test** | official CORD split |
+
+Splitting SROIE by receipt id leaked: 508 of 711 receipts came from shops in both halves.
+Known mild contaminations: CORD test was used while building its loader; SROIE date
+formats shaped `parse_date`.
+
+**Sealed baseline** (commit ed0f12c, PP-OCRv6 small + v5 Cyrillic + rules, before generalization work):
+
+| Field | SROIE test | CORD test |
+|---|---|---|
+| Total | 67% | 67% |
+| Date | 95% | — |
+| Shop name | 57% | — |
+| VAT | — | 5% |
+| Items F1 | — | 22% |
+
 ## Models under test
 
 | Model | Type | Size | License |

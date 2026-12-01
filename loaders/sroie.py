@@ -6,6 +6,7 @@ Scanned Malaysian receipts in English. Labels are only 4 fields: company, addres
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from loaders.common import Sample
@@ -15,10 +16,21 @@ from schemas.normalize import parse_amount, parse_date
 ROOT = Path("data/external/sroie")
 
 
-def split_of(receipt_id: str) -> str:
-    """Deterministic 50/50 dev/test split by a hash of the id: the same receipt always lands in
-    the same half, on every machine and every run (unlike random.shuffle without a seed)."""
-    return "dev" if hashlib.sha1(receipt_id.encode()).digest()[0] % 2 == 0 else "test"
+def shop_key(company: str) -> str:
+    """Normalize a company name so spelling variants of ONE shop get the same key:
+    'MR D.I.Y. (JOHOR) SDN BHD' / 'MR. D. I. Y. (KUCHAI) SDN BHD' -> 'mr d'."""
+    c = (company or "").lower()
+    c = re.sub(r"\(.*?\)", " ", c)                       # "(kl)", "(1234-x)"
+    c = re.sub(r"[^a-z\s]", " ", c)                      # digits, punctuation
+    c = re.sub(r"\b(sdn|bhd|s b|sb|enterprise|trading|co|company|m)\b", " ", c)
+    return " ".join(c.split()[:2])
+
+
+def split_of(company: str) -> str:
+    """Deterministic dev/test split BY SHOP (hash of the shop key). Splitting by receipt id
+    leaked: 508 of 711 receipts came from shops present in both halves, so test would have
+    rewarded rules that memorized a shop's layout."""
+    return "dev" if hashlib.sha1(shop_key(company).encode()).digest()[0] % 2 == 0 else "test"
 
 
 def load(root: Path = ROOT) -> tuple[list[Sample], list[tuple[str, str]]]:
@@ -35,7 +47,7 @@ def load(root: Path = ROOT) -> tuple[list[Sample], list[tuple[str, str]]]:
         samples.append(Sample(
             image=root / row["filepath"],
             receipt_id="sroie_" + Path(row["filepath"]).stem,
-            split=split_of("sroie_" + Path(row["filepath"]).stem),   # dev: error analysis allowed; test: never
+            split=split_of(row.get("company") or ""),        # by SHOP; dev: analysis allowed, test: never
             lang="en",
             source="sroie",
             label=Receipt(merchant_name=row.get("company") or "", merchant_address=row.get("address"),
