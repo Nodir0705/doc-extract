@@ -79,6 +79,8 @@ if __name__ == "__main__":
             uzbek()
         elif name == "cord":
             hf_dataset("cord", "naver-clova-ix/cord-v2", lambda p: p.startswith("data/test-") or p == "README.md")
+        elif name == "cord-val":     # 100 receipts used as DEV data (CORD test stays untouched)
+            hf_dataset("cord", "naver-clova-ix/cord-v2", lambda p: p.startswith("data/validation-"))
         elif name == "sroie":
             hf_dataset("sroie", "Voxel51/scanned_receipts", lambda p: p.startswith("data/") or p.endswith(".json"))
         print(f"done: {name}", flush=True)

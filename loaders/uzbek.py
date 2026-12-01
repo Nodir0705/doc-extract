@@ -61,7 +61,9 @@ def load(root: Path = ROOT) -> list[Sample]:
             samples.append(Sample(
                 image=root / "images" / row["image"],
                 receipt_id=row["receipt_id"],
-                split=split_of.get(row["seller"]) or split_of.get(row["receipt_id"]) or "unassigned",
+                # receipt id FIRST: the author's holdout lists receipts (h01..h14) whose sellers
+                # also appear in dev; looking up the seller first would file them under dev.
+                split=split_of.get(row["receipt_id"]) or split_of.get(row["seller"]) or "unassigned",
                 lang=row["lang"],
                 source="uzbek",
                 conditions=[c for c in row["conditions"].split(";") if c],

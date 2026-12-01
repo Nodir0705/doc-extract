@@ -4,6 +4,7 @@ Scanned Malaysian receipts in English. Labels are only 4 fields: company, addres
 (no line items) - so on SROIE we can evaluate only those fields.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,6 +13,12 @@ from schemas.documents import Currency, Receipt
 from schemas.normalize import parse_amount, parse_date
 
 ROOT = Path("data/external/sroie")
+
+
+def split_of(receipt_id: str) -> str:
+    """Deterministic 50/50 dev/test split by a hash of the id: the same receipt always lands in
+    the same half, on every machine and every run (unlike random.shuffle without a seed)."""
+    return "dev" if hashlib.sha1(receipt_id.encode()).digest()[0] % 2 == 0 else "test"
 
 
 def load(root: Path = ROOT) -> tuple[list[Sample], list[tuple[str, str]]]:
@@ -28,7 +35,7 @@ def load(root: Path = ROOT) -> tuple[list[Sample], list[tuple[str, str]]]:
         samples.append(Sample(
             image=root / row["filepath"],
             receipt_id="sroie_" + Path(row["filepath"]).stem,
-            split="eval",                    # this copy has no official split; we only evaluate on it
+            split=split_of("sroie_" + Path(row["filepath"]).stem),   # dev: error analysis allowed; test: never
             lang="en",
             source="sroie",
             label=Receipt(merchant_name=row.get("company") or "", merchant_address=row.get("address"),

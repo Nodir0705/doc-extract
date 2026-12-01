@@ -118,3 +118,14 @@ def test_date_glued_to_time_and_serial_number_ignored():
 def test_registration_date_is_not_the_receipt_date():
     r = receipt("RO'YXATDAN O'TGAN SANASI: | 19-12-2022", "CHEK VAQTI: | 16-10-2026/07:26", "JAMI | 100")
     assert str(r.date) == "2026-10-16"
+
+
+def test_fiscal_number_beats_shop_counter():
+    r = receipt("RM | AKMAL FARM", "Sana:03.11.2026 17:16 | Chek:165", "To'landi: | 8933,33", "RS:28616")
+    assert r.receipt_number == "28616"
+
+
+def test_brand_and_legal_name_are_separate():
+    r = receipt("BURGER KING", "FAST FOOD SYSTEM MCHJ | uzbkr6-chimgan", "STIR: 310839380", "JAMI : | 74000,00")
+    assert r.merchant_brand == "BURGER KING"
+    assert r.merchant_name.startswith("FAST FOOD SYSTEM MCHJ")

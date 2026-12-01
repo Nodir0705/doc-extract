@@ -64,10 +64,15 @@ class FiscalInfo(BaseModel):
 
 
 class Receipt(BaseModel):
-    merchant_name: str
+    merchant_name: str = Field(description="Legal name of the seller as registered for tax "
+                                           "(e.g. 'FAST FOOD SYSTEM MCHJ'); for synthetic receipts, the printed name")
+    merchant_brand: str | None = Field(default=None, description="Brand customers see, usually the top line "
+                                                                  "(e.g. 'BURGER KING')")
     merchant_tax_id: str | None = Field(default=None, description=TAX_ID_DESCRIPTION)
     merchant_address: str | None = None
-    receipt_number: str | None = None
+    receipt_number: str | None = Field(default=None, description="FISCAL receipt number registered with the tax "
+                                                                 "office (also in the soliq.uz QR link), not the "
+                                                                 "shop's own counter")
     date: dt.date | None = Field(default=None, description="Purchase date, ISO format YYYY-MM-DD")
     time: dt.time | None = Field(default=None, description="Purchase time, HH:MM[:SS]")
     items: list[LineItem] = Field(default_factory=list)

@@ -1,7 +1,8 @@
 """Disk cache for OCR output: rules change often, OCR results don't.
 
-Key = engine name (which encodes every setting) + image path + file size/mtime, so changing
-the engine OR the image automatically invalidates the entry; stale results are never reused.
+Key = engine name (every setting) + a hash of the engine SOURCE files + image path/size/mtime.
+The source hash matters: changing the code of orient.py or postprocess.py does not change the
+engine's name, and without it the cache would silently return output of the old code.
 """
 
 import hashlib
@@ -11,11 +12,19 @@ from pathlib import Path
 from engines.base import OCRLine, OCRResult
 
 CACHE_DIR = Path("results/ocr_cache")
+ENGINE_SOURCES = ["engines/ppocr.py", "engines/orient.py", "engines/postprocess.py", "engines/base.py"]
+
+
+def _code_hash() -> str:
+    h = hashlib.sha1()
+    for f in ENGINE_SOURCES:
+        h.update(Path(f).read_bytes())
+    return h.hexdigest()[:12]
 
 
 def _key(engine_name: str, image: Path) -> Path:
     st = image.stat()
-    h = hashlib.sha1(f"{engine_name}|{image.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()
+    h = hashlib.sha1(f"{engine_name}|{_code_hash()}|{image.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()
     return CACHE_DIR / f"{h}.json"
 
 

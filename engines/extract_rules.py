@@ -195,19 +195,22 @@ def _tax_id(rows: list[Row]) -> str | None:
 
 
 def _receipt_number(rows: list[Row]) -> str | None:
-    """'Chek | 36785', 'Check raqami | 2201', 'Chek raqami: 289471', 'Чек № 92292'.
-    Skips the shop's own counter ('savdo cheki') and date fragments ('04' of '04-11-2026')."""
-    best = None
+    """FISCAL receipt number (project decision), in order of reliability:
+    1. explicit fiscal labels: 'RS:28616', 'Chek raqami: 289471', 'Check raqami | 2201'
+    2. a plain 'Chek | 36785' / 'Чек № 92292' row (ERA POS prints the fiscal number this way)
+    The shop's own counter ('savdo cheki 309') and date fragments are never taken."""
+    explicit, plain = None, None
     for row in rows:
         t = kw(row.text)
         if re.search(r"savdo\s*cheki?|chek-invoys", t):
             continue
-        m = re.search(r"(?:chek|check|чек|receipt)\s*(raqami|номер)?\s*(?:no\.?|#|№|n)?\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
-        if m and (best is None or m[1]):              # a row that says "raqami" wins
-            best = m[2]
-            if m[1]:
-                break
-    return best
+        m = re.search(r"(?:\brs|(?:chek|check)\s*raqam[il1]|номер\s*чека|fiscal receipt)\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
+        if m and explicit is None:
+            explicit = m[1]
+        m = re.search(r"(?:chek|check|чек|receipt)\s*(?:no\.?|#|№|n)?\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
+        if m and plain is None:
+            plain = m[1]
+    return explicit or plain
 
 
 def _fiscal(rows: list[Row]) -> FiscalInfo | None:
@@ -220,16 +223,19 @@ def _fiscal(rows: list[Row]) -> FiscalInfo | None:
     return FiscalInfo(fiscal_module=module[1] if module else None, fiscal_sign=sign[1] if sign else None)
 
 
-def _merchant(rows: list[Row]) -> str:
+def _merchant(rows: list[Row]) -> tuple[str, str | None]:
+    """(legal name, brand). Legal name = a top row with a legal-entity marker (MCHJ, OOO, XK...);
+    brand = the first name-like top row WITHOUT such a marker. If no legal row exists,
+    the brand stands in for the legal name (synthetic receipts print one name)."""
     top = rows[:8]
-    for row in top:                                       # a legal-entity name is the safest signal
-        if _has(row.text, LEGAL_MARKERS):
-            return row.text.strip()
-    for row in top[:4]:                                   # else: first row that looks like a name
+    legal = next((r.text.strip() for r in top if _has(r.text, LEGAL_MARKERS)), None)
+    brand = None
+    for row in top[:4]:
         letters = sum(ch.isalpha() for ch in row.text)
-        if letters >= 3 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS):
-            return row.text.strip()
-    return ""
+        if letters >= 2 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS):
+            brand = row.text.strip()
+            break
+    return legal or brand or "", brand
 
 
 def _paid(rows: list[Row]) -> dict[str, Decimal]:
@@ -377,8 +383,10 @@ def extract(lines, currency: Currency | None = None) -> Receipt:
     total_row = next((i for i, r in enumerate(rows) if _has(r.text, TOTAL_WORDS) and not _has(r.text, NOT_TOTAL)),
                      len(rows))
     date, time_ = _date_time(rows)
+    merchant = _merchant(rows)
     return Receipt(
-        merchant_name=_merchant(rows),
+        merchant_name=merchant[0],
+        merchant_brand=merchant[1],
         merchant_tax_id=_tax_id(rows),
         receipt_number=_receipt_number(rows),
         date=date,

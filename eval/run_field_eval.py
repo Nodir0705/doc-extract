@@ -21,46 +21,65 @@ FIELDS = ["total", "date", "receipt_number", "tax_id", "fiscal_sign", "vat", "pa
 
 
 def samples(name: str):
+    """Yields (image, gold Receipt, group, receipt_id). group = split for real data, language for synth."""
     if name == "uzbek":
         for s in load_uzbek():
             if not {"synthetic", "partial"} & set(s.conditions):
-                yield s.image, s.label, s.lang, s.conditions
+                yield s.image, s.label, s.split, s.receipt_id
+    elif name in ("cord", "cord-val"):
+        from loaders.cord import load as load_cord
+        split = "test" if name == "cord" else "validation"
+        for s in load_cord(split):
+            # CORD test = clean TEST data; CORD validation = DEV data for error analysis
+            yield s.image, s.label, "test" if split == "test" else "dev", s.receipt_id
+    elif name == "sroie":
+        from loaders.sroie import load as load_sroie
+        for s in load_sroie()[0]:
+            yield s.image, s.label, s.split, s.receipt_id
     else:
         root = Path("data/bench_synth")
         for line in open(root / "labels.jsonl", encoding="utf-8"):
             r = json.loads(line)
-            yield root / r["image"], Receipt.model_validate(r["label"]), r["lang"], []
+            yield root / r["image"], Receipt.model_validate(r["label"]), r["lang"], r["image"]
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--data", choices=["uzbek", "synth"], default="uzbek")
+    p.add_argument("--data", choices=["uzbek", "synth", "cord", "cord-val", "sroie"], default="uzbek")
+    p.add_argument("--split", default=None, help="only this group (e.g. dev). Look at TEST once, at the end")
     p.add_argument("--det", default="small")
     p.add_argument("--no-orient", action="store_true")
     args = p.parse_args()
 
     engine = PPOCREngine(det=args.det, auto_orient=not args.no_orient)
     rows, by_group = [], defaultdict(list)
-    for image, gold, lang, conditions in samples(args.data):
+    receipts = defaultdict(set)
+    for image, gold, lang, receipt_id in samples(args.data):
+        if args.split and lang != args.split:
+            continue
+        receipts[lang].add(receipt_id)
+        receipts["ALL"].add(receipt_id)
         out = cached_read(engine, Path(image))   # OCR once; re-scoring rule changes takes seconds
         pred = extract(out.lines, currency=gold.currency)
         score = compare(pred, gold)
-        rows.append({"image": str(image), "lang": lang, "latency_ms": out.latency_ms, "rotation": out.rotation,
+        rows.append({"image": str(image), "receipt_id": receipt_id, "lang": lang, "latency_ms": out.latency_ms,
+                     "rotation": out.rotation,
                      "pred": pred.model_dump(mode="json"), **score})
         by_group["ALL"].append(score)
         by_group[lang].append(score)
 
     print(f"\n{engine.name} + rules on {len(rows)} {args.data} receipts "
           f"({sum(r['latency_ms'] for r in rows) / len(rows):.0f} ms/receipt)\n")
-    groups = [g for g in by_group if g == "ALL" or len(by_group[g]) >= 5]
-    print(f"{'field':<20}" + "".join(f"{g:>10}" for g in groups))
+    groups = ["ALL"] + sorted(g for g in by_group if g != "ALL")
+    print(f"{'field':<20}" + "".join(f"{g[:10]:>11}" for g in groups))
+    print(f"{'(photos/receipts)':<20}" + "".join(f"{f'{len(by_group[g])}/{len(receipts[g])}':>11}" for g in groups))
     for f in FIELDS:
         line = f"{f:<20}"
         for g in groups:
             vals = [s[f] for s in by_group[g] if f in s]
-            line += f"{sum(vals) / len(vals):>10.0%}" if vals else f"{'-':>10}"
+            line += f"{sum(vals) / len(vals):>11.0%}" if vals else f"{'-':>11}"
         print(line)
-    out_path = Path(f"results/fields_{args.data}_{engine.name}.json")
+    out_path = Path(f"results/fields_{args.data}{'_' + args.split if args.split else ''}_{engine.name}.json")
     out_path.parent.mkdir(exist_ok=True)
     out_path.write_text(json.dumps(rows, ensure_ascii=False, indent=1, default=str))
     print(f"\ndetails: {out_path}")
