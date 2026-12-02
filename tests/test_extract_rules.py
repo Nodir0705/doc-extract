@@ -129,3 +129,21 @@ def test_brand_and_legal_name_are_separate():
     r = receipt("BURGER KING", "FAST FOOD SYSTEM MCHJ | uzbkr6-chimgan", "STIR: 301122334", "JAMI : | 74000,00")
     assert r.merchant_brand == "BURGER KING"
     assert r.merchant_name.startswith("FAST FOOD SYSTEM MCHJ")
+
+
+def test_ocr_damaged_date_separators():
+    assert str(receipt("Sana 03 11.2026 17.18 | Chek 166", "Jami | 100").date) == "2026-11-03"
+    assert str(receipt("Invoice No | 0412/2018", "Date | :06-05~2018 12:43:19", "Total | 9.00").date) == "2018-05-06"
+    assert str(receipt("RECEIPT #: CS00033890 DATE: 2504/2017", "SALESPERSON : | TIME: 07:53:00").date) == "2017-04-25"
+    assert str(receipt("Date: 25/042017", "Total | 9.00").date) == "2017-04-25"
+
+
+def test_ocr_date_reader_stays_out_of_numbers():
+    assert receipt("Sana 03 11 2026 | 14:35", "Jami | 100").date is None          # both separators spaces
+    assert receipt("Vaqt 12:30 | 3 214,29", "Jami | 100").date is None
+    assert receipt("Tel: +998 90 123 45 67 | 10:15", "Jami | 100").date is None
+
+
+def test_clean_date_wins_over_ocr_tolerant_reader():
+    r = receipt("Sana: 28.11.2026 14:35", "Chek 03 11.2025 | 10:00", "Jami | 100")
+    assert str(r.date) == "2026-11-28"

@@ -151,21 +151,65 @@ OTHER_DATE_WORDS = ("royxatdan", "otgan", "ishlab chiqarilgan", "yaroqlilik", "a
                     "годен", "срок", "изготов", "exp", "registered")
 
 
+# OCR-damaged D/M/YYYY dates, read only when no row has a clean date (see _ocr_date).
+_CLOCK = re.compile(r"(?<!\d)([01]?\d|2[0-3]):[0-5]\d(?!\d)")          # colon only: "12.50" is a price
+_SEP = r"(\s*[-/.,~_–—−]\s*|\s+)"
+_OCR_DMY = re.compile(rf"(?<!\d)(\d{{1,2}}){_SEP}(\d{{1,2}}){_SEP}((?:19|20)\d{{2}})(?!\d|[.,]\d)")
+_DATE_KEY = re.compile(r"(?<![^\W\d_])(?:date|sana|дата)[^\W\d_]*\s*[:.]?\s*", re.I)
+_DROPPED = re.compile(r"(\d{2})(\d{2})[-/.~]((?:19|20)\d{2})(?!\d)|(\d{2})[-/.~](\d{2})((?:19|20)\d{2})(?!\d)")
+
+
+def _in_range(d: dt.date | None) -> bool:
+    return d is not None and 2015 <= d.year <= 2035     # "2043-01-06" is a misread, not a date
+
+
+def _ocr_date(text: str) -> dt.date | None:
+    """A D/M/YYYY date whose separator OCR damaged: 'Sana 03 11.2026' (dot read as a space),
+    ':06-05~2018' (look-alike), 'DATE: 2504/2017' (separator dropped, only right after a date
+    word, because NNNN/YYYY document numbers are common elsewhere). Only rows with a date word
+    or a colon clock are read. Never raises: extract() would lose every field."""
+    from schemas.normalize import _make_date
+    try:
+        if not (_has(text, SALE_DATE_WORDS) or _CLOCK.search(text)):
+            return None
+        for m in _OCR_DMY.finditer(text):
+            if not (m[2].strip() or m[4].strip()):        # "03 11 2026": phone or amount digits
+                continue
+            a, b, y = int(m[1]), int(m[3]), int(m[5])
+            d = _make_date(y, b, a) or _make_date(y, a, b)   # day first, like parse_date
+            if _in_range(d):
+                return d
+        for k in _DATE_KEY.finditer(text):
+            m = _DROPPED.match(text, k.end())
+            if m:
+                a, b, y = (m[1], m[2], m[3]) if m[1] else (m[4], m[5], m[6])
+                d = _make_date(int(y), int(b), int(a)) or _make_date(int(y), int(a), int(b))
+                if _in_range(d):
+                    return d
+    except (ValueError, TypeError, IndexError):
+        return None
+    return None
+
+
 def _date_time(rows: list[Row]) -> tuple[dt.date | None, dt.time | None]:
     """Receipt date. Rows naming another date (cash-register registration, production, expiry)
     are skipped; rows with sale-time words are preferred; among the rest the most frequent
-    date wins (ties -> latest). Time = HH:MM[:SS] right after the date's year."""
+    date wins (ties -> latest). Time = HH:MM[:SS] right after the date's year.
+    Only if NO row has a clean date: a second pass with the OCR-tolerant reader."""
     found = []                                            # (preferred?, date, time)
-    for row in rows:
-        if _has(row.text, OTHER_DATE_WORDS):
-            continue
-        d = parse_date(row.text)
-        if not d or not 2015 <= d.year <= 2035:             # "2043-01-06" is a misread, not a date
-            continue
-        tail = row.text.split(str(d.year), 1)[-1]
-        m = re.search(r"([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.]([0-5]\d))?(?!\d)", tail)
-        t = dt.time(int(m[1]), int(m[2]), int(m[3] or 0)) if m else None
-        found.append((_has(row.text, SALE_DATE_WORDS), d, t))
+    for reader in (parse_date, _ocr_date):
+        for row in rows:
+            if _has(row.text, OTHER_DATE_WORDS):
+                continue
+            d = reader(row.text)
+            if not _in_range(d):
+                continue
+            tail = row.text.split(str(d.year), 1)[-1]
+            m = re.search(r"([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.]([0-5]\d))?(?!\d)", tail)
+            t = dt.time(int(m[1]), int(m[2]), int(m[3] or 0)) if m else None
+            found.append((_has(row.text, SALE_DATE_WORDS), d, t))
+        if found:
+            break
     if not found:
         return None, None
     pool = [f for f in found if f[0]] or found
