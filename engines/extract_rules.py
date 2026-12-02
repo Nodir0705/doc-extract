@@ -833,10 +833,24 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 line_total = vals[-1] if vals else None
             if line_total is None and qty is not None:
                 line_total = (qty * price).quantize(Decimal("0.01"))
-            # name: same row's text before the match, else nearest unused name row above
-            name = _clean_name(cell.text[:m.start()]) if sum(ch.isalpha() for ch in cell.text[:m.start()]) >= 3 else ""
+            # name: same cell's text before the match, unless it is only a unit ("dona 1,00 x ...");
+            # else a numbered row just above ("1. Sirok ..."), else a name cell left of the match
+            # ("Hydrolife suv 1,5 л | 1*6,000=6,000"), else the nearest unused name row above
+            before = cell.text[:m.start()]
+            unit_only = re.fullmatch(r"\s*[^\W\d_]{1,5}\.?\s*", before) is not None
+            name = _clean_name(before) if sum(ch.isalpha() for ch in before) >= 3 and not unit_only else ""
             if not name:
-                name = _find_name(rows, i, used)
+                numbered = next((j for j in range(i - 1, max(-1, i - 3), -1)
+                                 if j not in used and NUMBERED.match(rows[j].text) and _is_name_row(rows[j])), None)
+                left = next((x.text for x in reversed(row.cells[:c]) if _is_name_text(x.text)), None)
+                if numbered is not None:
+                    used.add(numbered)
+                    name = _clean_name(max((x.text for x in rows[numbered].cells),
+                                           key=lambda t: sum(ch.isalpha() for ch in t)))
+                elif left:
+                    name = _clean_name(left)
+                else:
+                    name = _find_name(rows, i, used)
             if line_total is not None:
                 items.append(LineItem(name=name or "?", quantity=qty, unit_price=price, total_price=line_total))
             used.add(i)

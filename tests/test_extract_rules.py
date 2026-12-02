@@ -410,3 +410,10 @@ def test_subttl_ends_the_item_region():
 def test_printed_zero_price_modifier_is_an_item():
     r = receipt("Seaweed Chicken | 42,000", "- Sedang | 0", "Total | 42,000", "Cash | 50,000", "Change | 8,000")
     assert [(i.name, i.total_price) for i in r.items] == [("Seaweed Chicken", 42000), ("- Sedang", 0)]
+
+
+def test_item_name_not_a_unit_and_from_the_left_cell():
+    r = receipt("Продавец", "Hydrolife suv 1,5 л | 1*6,000=6,000", "ОБЩИЙ | 6,000")
+    assert [i.name for i in r.items] == ["Hydrolife suv 1,5 л"]
+    r = receipt("Лонг Чикен", "dona 1,00 x 35208,33 = | 35208,33", "Jami | 35208,33")
+    assert [i.name for i in r.items] == ["Лонг Чикен"]
