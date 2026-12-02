@@ -18,7 +18,7 @@ def receipt(*rows: str):
 
 def test_amounts_skip_percent_and_ids():
     assert amounts_in("sh.j. QQS 12% 3 214,29") == [Decimal("3214.29")]
-    assert amounts_in("RRN 632808679925") == []
+    assert amounts_in("RRN 600000000001") == []
 
 
 def test_total_on_next_row_and_ocr_typo():
@@ -33,8 +33,8 @@ def test_total_falls_back_to_payment():
 
 
 def test_fiscal_sign_with_ocr_confusion():
-    r = receipt("Jami | 6 900", "FIskal beIgI: 045133448457 | Serlya raqami: 100075")
-    assert r.fiscal.fiscal_sign == "045133448457"
+    r = receipt("Jami | 6 900", "FIskal beIgI: 012345678901 | Serlya raqami: 100075")
+    assert r.fiscal.fiscal_sign == "012345678901"
 
 
 def test_receipt_number_prefers_raqami_and_skips_shop_counter():
@@ -48,7 +48,7 @@ def test_receipt_number_not_a_date_fragment():
 
 
 def test_price_times_qty_equals_total():
-    r = receipt("1.SUV GAZLANMAGAN 1,5L ZAMIN", "BC:4780044573864 | Narxi: 3'400.00*1Wt.=3'400.00s0'm",
+    r = receipt("1.SUV GAZLANMAGAN 1,5L ZAMIN", "BC:4700000000001 | Narxi: 3'400.00*1Wt.=3'400.00s0'm",
                 "BANK CARD =3'400.00")
     assert [(i.name, i.total_price) for i in r.items] == [("SUV GAZLANMAGAN 1,5L ZAMIN", Decimal("3400"))]
 
@@ -79,7 +79,7 @@ def test_vat_first_amount_after_keyword_and_without_vat():
 
 
 def test_tax_id_not_merged_with_next_number():
-    assert receipt("STIR: 200992329 NKM S/R: 10003547", "Jami | 100").merchant_tax_id == "200992329"
+    assert receipt("STIR: 201234567 NKM S/R: 10003547", "Jami | 100").merchant_tax_id == "201234567"
 
 
 def test_total_cell_next_to_vat_cell():
@@ -111,7 +111,7 @@ def test_pharmacy_name_skips_garbled_manufacturer_line():
 
 
 def test_date_glued_to_time_and_serial_number_ignored():
-    r = receipt("STIR: 202099756 | S/N:STS-20221117-001018", "SAVDO CHEKI N 292 | 25/11/202620:38:51", "JAMI | 3590")
+    r = receipt("STIR: 209876543 | S/N:STS-20221117-001018", "SAVDO CHEKI N 292 | 25/11/202620:38:51", "JAMI | 3590")
     assert str(r.date) == "2026-11-25" and str(r.time) == "20:38:51"
 
 
@@ -126,6 +126,6 @@ def test_fiscal_number_beats_shop_counter():
 
 
 def test_brand_and_legal_name_are_separate():
-    r = receipt("BURGER KING", "FAST FOOD SYSTEM MCHJ | uzbkr6-chimgan", "STIR: 310839380", "JAMI : | 74000,00")
+    r = receipt("BURGER KING", "FAST FOOD SYSTEM MCHJ | uzbkr6-chimgan", "STIR: 301122334", "JAMI : | 74000,00")
     assert r.merchant_brand == "BURGER KING"
     assert r.merchant_name.startswith("FAST FOOD SYSTEM MCHJ")

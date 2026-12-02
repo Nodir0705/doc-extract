@@ -33,7 +33,7 @@ def test_parse_amount_returns_none_for_garbage(text):
 
 def test_digits_only():
     assert digits_only("123-45-67890") == "1234567890"
-    assert digits_only("STIR: 200 992 329") == "200992329"
+    assert digits_only("STIR: 201 234 567") == "201234567"
     assert digits_only("none") is None
 
 

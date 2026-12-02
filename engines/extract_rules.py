@@ -180,7 +180,7 @@ def _tax_id(rows: list[Row]) -> str | None:
             continue
         for text in (row.text, rows[i + 1].text if i + 1 < len(rows) else ""):
             tokens = re.findall(r"\d+", text)
-            for tok in tokens:                             # "STIR: 200992329 NKM S/R: 10003547"
+            for tok in tokens:                             # "STIR: 201234567 NKM S/R: 10003547"
                 if len(tok) in (9, 14):
                     return tok
             for a in range(len(tokens)):                   # spaced printing "317 098 869 700 15"
