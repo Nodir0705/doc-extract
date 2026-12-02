@@ -385,3 +385,8 @@ def test_integer_glued_to_letters_is_not_money():
     assert amounts_in("Total Incl, 6ST@6% | RM 3.30") == [Decimal("3.30")]
     assert amounts_in("65000so'm") == [Decimal("65000")]
     assert receipt("9068739 | 1 X 3.30 | 3.30", "Total Incl, 6ST@6% | RM 3.30", "CASH | RM 3.30").total == Decimal("3.30")
+
+
+def test_space_before_decimal_point():
+    assert amounts_in("8 | TOTAL | 26 .50") == [Decimal("8"), Decimal("26.50")]
+    assert receipt("Grand Total | RM8 .35", "Cash | RM10.50", "Change | RM2.15").total == Decimal("8.35")

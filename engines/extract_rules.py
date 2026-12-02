@@ -59,6 +59,7 @@ def _repair_amounts(text: str) -> str:
     of zeros, only when the receipt's own style says so: '60.00' / '66,5000' -> '60.000' / '66,500'
     on int3 receipts, '15 00.00' -> '15 000.00' on sp3d2 receipts."""
     s = text.replace("„", ",")
+    s = re.sub(r"(\d)\s+\.(\d{2})(?!\d)", r"\1.\2", s)             # "26 .50", "RM8 .35"
     s = re.sub(r"[↑]|[зЗ](?=\d)", lambda m: "1" if m.group() == "↑" else "3", s)
     s = re.sub(r"(?<=\d[.,])[OoОо](?=\d)|(?<=\d)[OoОо](?=[.,]\d)|(?<=\b(?:RM|Rp|rm|rp))[OoОо](?=[.,]\d)", "0", s)
     s = re.sub(r"(?<=\d)[.,]{2,}(?=\d)", lambda m: m.group()[-1], s)
