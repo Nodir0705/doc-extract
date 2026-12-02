@@ -20,12 +20,20 @@ FIELDS = ["total", "date", "receipt_number", "tax_id", "fiscal_sign", "vat", "pa
           "item_amounts_found", "items_recall", "items_precision", "items_f1"]
 
 
+# Receipts the dataset author added upstream on 2026-11-30 (commit bd33be4), after the rules here
+# were written on the other 72 photos. Never inspected in this project, so they are a small SEALED
+# Uzbek test set ("uzbek-fresh"): kept out of "uzbek" (dev), the scoreboard and the failure dumps.
+UZBEK_FRESH = {"h15", "h16", "r38", "r39", "r40"}
+
+
 def samples(name: str):
     """Yields (image, gold Receipt, group, receipt_id). group = split for real data, language for synth."""
-    if name == "uzbek":
+    if name in ("uzbek", "uzbek-fresh"):
+        fresh = name == "uzbek-fresh"
         for s in load_uzbek():
-            if not {"synthetic", "partial"} & set(s.conditions):
-                yield s.image, s.label, s.split, s.receipt_id
+            if {"synthetic", "partial"} & set(s.conditions) or (s.receipt_id in UZBEK_FRESH) != fresh:
+                continue
+            yield s.image, s.label, "test" if fresh else s.split, s.receipt_id
     elif name in ("cord", "cord-val"):
         from loaders.cord import load as load_cord
         split = "test" if name == "cord" else "validation"
@@ -45,7 +53,7 @@ def samples(name: str):
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--data", choices=["uzbek", "synth", "cord", "cord-val", "sroie"], default="uzbek")
+    p.add_argument("--data", choices=["uzbek", "uzbek-fresh", "synth", "cord", "cord-val", "sroie"], default="uzbek")
     p.add_argument("--split", default=None, help="only this group (e.g. dev). Look at TEST once, at the end")
     p.add_argument("--det", default="small")
     p.add_argument("--no-orient", action="store_true")

@@ -11,3 +11,4 @@ mlruns/
 wandb/
 models/
 results/
+logs/
