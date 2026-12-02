@@ -354,3 +354,9 @@ def test_two_line_items_name_above_numbers():
     r = receipt("Arem Arem", "2 | 12.000 | 24.000", "Pepenero Pastel", "2 | 15.000 | 30.000", "Subtotal | Rp 54.000",
                 "Tax (10.0%) | Rp 5.400", "Total | Rp 59.400", "Cash | Rp 100.000", "Change | Rp 40.600")
     assert [(i.name, i.total_price, i.quantity) for i in r.items] == [("Arem Arem", 24000, 2), ("Pepenero Pastel", 30000, 2)]
+
+
+def test_total_word_misread_by_one_letter():
+    r = receipt("Item 2 | SubTotal Incl GST | 41.20", "Tota | 41.20", "Cash | 512.00", "Change | 470.80")
+    assert r.total == Decimal("41.20")
+    assert receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000").total == Decimal("62000")

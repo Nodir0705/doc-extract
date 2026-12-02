@@ -140,6 +140,18 @@ LEGAL_MARKERS = ("mchj", "m.ch.j", "ooo", "ооо", "xk", "yatt", "ип", "ip", 
 
 
 _TOTAL_TOKENS = {t for w in TOTAL_WORDS for t in w.split()}
+
+
+def _misread_total(text: str) -> int | None:
+    """End position (in kw(text)) of the word 'total' misread by one letter: 'Tota', 'OTAL',
+    'Totai', 'Tota1'. Only this word: one edit from other keywords hits real words ('change' /
+    'charge')."""
+    from eval.text_metrics import levenshtein
+    for m in re.finditer(r"[^\W_]{4,6}", kw(text)):
+        tok = m.group()
+        if tok != "total" and sum(ch.isalpha() for ch in tok) >= 3 and levenshtein(tok, "total") <= 1:
+            return m.end()
+    return None
 TENDER_WORDS = CASH_WORDS + CARD_WORDS + ("paid", "payment", "received", "tender*", "pay")
 
 
@@ -179,10 +191,13 @@ def _total(rows: list[Row]) -> Decimal | None:
     change_row = next((i for i, r in enumerate(rows) if _has(r.text, CHANGE_WORDS) and amounts_in(r.text)), None)
     for i, row in enumerate(rows):
         for c, cell in enumerate(row.cells):
-            if not _has(cell.text, TOTAL_WORDS) or _has(cell.text, NOT_TOTAL_VOTE) or _tax_only(cell.text):
+            fuzzy = None if _has(cell.text, TOTAL_WORDS) else _misread_total(cell.text)
+            if (fuzzy is None and not _has(cell.text, TOTAL_WORDS)) or _has(cell.text, NOT_TOTAL_VOTE) \
+                    or _tax_only(cell.text):
                 continue
             # only AFTER the keyword: in "1 Total | 20.000" the 1 is an item count, not the total
-            values = [v for v in amounts_in(_after(cell.text, TOTAL_WORDS)) if v > 0]
+            after = kw(cell.text)[fuzzy:] if fuzzy is not None else _after(cell.text, TOTAL_WORDS)
+            values = [v for v in amounts_in(after) if v > 0]
             if not values:                                     # value(s) in the next cells of the row
                 values = [v for nxt_cell in row.cells[c + 1:] if not _has(nxt_cell.text, VAT_WORDS)
                           for v in amounts_in(nxt_cell.text) if v > 0]
