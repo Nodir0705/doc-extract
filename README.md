@@ -281,17 +281,20 @@ Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
 on these photos and the Xiaomi prompt/resolution were chosen on them. p = exact McNemar on
 the paired receipts (indicative only: 72 photos of 51 receipts are not independent).
 
-| Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | p | rules + Xiaomi where rules found nothing |
-|---|---|---|---|---|
-| Total | 97.2% | 97.2% | 1.0 | 97.2% |
-| Date | 97.2% | 95.8% | 1.0 | 97.2% |
-| VAT | 95.8% | 84.5% | 0.008 | 95.8% |
-| Tax ID | 81.7% | 83.3% | 1.0 | 83.3% |
-| Receipt number (fiscal) | 93.1% | 29.2% | <0.001 | 93.1% |
-| Fiscal sign | 93.1% | 65.3% | <0.001 | 94.4% |
-| Payment | 97.0% | 89.4% | 0.13 | 97.0% |
-| Shop name | 50.0% | 53.1% | 0.80 | 50.0% |
-| Items F1 | 83.3% | 58.5% | — | 83.3% |
+| Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | p | PaddleOCR-VL + rules | p | rules + Xiaomi where rules found nothing |
+|---|---|---|---|---|---|---|
+| Total | 97.2% | 97.2% | 1.0 | 95.8% | 1.0 | 97.2% |
+| Date | 97.2% | 95.8% | 1.0 | 84.7% | 0.004 | 97.2% |
+| VAT | 95.8% | 84.5% | 0.008 | 87.3% | 0.031 | 95.8% |
+| Tax ID | 81.7% | 83.3% | 1.0 | 65.0% | 0.013 | 83.3% |
+| Receipt number (fiscal) | 93.1% | 29.2% | <0.001 | 73.6% | 0.001 | 93.1% |
+| Fiscal sign | 93.1% | 65.3% | <0.001 | 77.8% | 0.007 | 94.4% |
+| Payment | 97.0% | 89.4% | 0.13 | 97.0% | 1.0 | 97.0% |
+| Shop name | 50.0% | 53.1% | 0.80 | 43.8% | 0.13 | 50.0% |
+| Items F1 | 83.3% | 58.5% | — | 62.4% | — | 83.3% |
+
+The PaddleOCR-VL column is not a pure OCR comparison: the rules were written around PP-OCR's
+cells (how it splits a row into boxes), and another reader splits rows differently.
 
 Before the resolution and token-cap fixes the same model scored 86-89% on total and 3% on
 tax ID: most of the first gap was preprocessing, not the model. Xiaomi-OCR-0 reads totals,
@@ -323,8 +326,7 @@ the VLMs' training data; uzbek-fresh is only 5 receipts.
 | | payment / shop | 4/5, 4/4 | 4/5, 2/4 | 4/5, 4/4 | 4/5, 4/4 |
 | | items F1 | 1.0/5 | 2.0/5 | 1.0/5 | 1.0/5 |
 
-(uzbek-fresh PaddleOCR-VL numbers are before the anti-loop regeneration; updated below if
-they change.)
+(The anti-loop regeneration changed no uzbek-fresh output.)
 
 ---
 
