@@ -72,6 +72,9 @@ def _repair_amounts(text: str) -> str:
     return s
 
 
+_CURRENCY_SUFFIX = {"so", "som", "sum", "s", "uzs", "rp", "rm", "idr", "usd", "сум", "руб", "р"}
+
+
 def amounts_in(text: str) -> list[Decimal]:
     """All money-looking numbers in a text, left to right.
 
@@ -86,6 +89,9 @@ def amounts_in(text: str) -> list[Decimal]:
         token = m.group().strip()
         if re.match(r"\s?%", text[m.end():]):              # "12%" and "10.00 %" are rates, not money
             continue
+        glued = re.match(r"[^\W\d_]+", text[m.end():])
+        if glued and glued.group().lower() not in _CURRENCY_SUFFIX and not re.search(r"[.,]\d{1,2}$", token):
+            continue                                       # "6ST" (GST misread), "10CM", "4DOTIPS": codes, units
         n_digits = sum(ch.isdigit() for ch in token)
         if n_digits >= 9 and not re.search(r"[.,]\d{1,2}$", token):
             continue

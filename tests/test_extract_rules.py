@@ -379,3 +379,9 @@ def test_due_and_payable_are_total_words():
     r = receipt("Total : | 25.44", "Rounding Adjustment: | 0.01", "Amount To Be Paid : | 25.45",
                 "Cash Received : | 25.50", "Change : | 0.05")
     assert r.total == Decimal("25.45")
+
+
+def test_integer_glued_to_letters_is_not_money():
+    assert amounts_in("Total Incl, 6ST@6% | RM 3.30") == [Decimal("3.30")]
+    assert amounts_in("65000so'm") == [Decimal("65000")]
+    assert receipt("9068739 | 1 X 3.30 | 3.30", "Total Incl, 6ST@6% | RM 3.30", "CASH | RM 3.30").total == Decimal("3.30")
