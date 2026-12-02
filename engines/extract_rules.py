@@ -457,7 +457,7 @@ def _receipt_number(rows: list[Row]) -> str | None:
         t = kw(row.text)
         if re.search(r"savdo\s*cheki?|chek-invoys", t):
             continue
-        m = re.search(r"(?:\brs|(?:chek|check)\s*raqam[il1]|номер\s*чека|fiscal receipt)\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
+        m = re.search(r"(?:\brs|(?:chek|check)\s*ra[qg]am[il1]|номер\s*чека|fiscal receipt)\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
         if m and explicit is None:
             explicit = m[1]
         m = re.search(r"(?:chek|check|чек|receipt)\s*(?:no\.?|#|№|n)?\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)

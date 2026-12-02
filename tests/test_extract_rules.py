@@ -313,3 +313,10 @@ def test_fiscal_sign_label_variants_and_drifted_value():
     assert r.fiscal.fiscal_sign == "431234567890"
     r = receipt("RRN | 600000000001", "Fiskal belgi:", "Jami | 100")
     assert r.fiscal is None
+
+
+def test_receipt_number_label_with_q_read_as_g():
+    r = receipt("ana ragami: 1824 | Kassa raqami: 2", "Savdo ChekT: 152 | 23-11-2026 | 21:12",
+                "FM raqani : LG420230000001 | Chek ragami: 66550")
+    assert r.receipt_number == "66550"
+    assert receipt("Chek ragami: 113691 K versiyai Pos V5.0", "Jami | 100").receipt_number == "113691"
