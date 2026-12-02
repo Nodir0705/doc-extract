@@ -399,3 +399,9 @@ def test_vat_rate_consistency():
     r = receipt("ЧИЗБУРГЕР ЛАНЧ БОКС | 88000.00", "Umumiy to'lov: | 9428.57 | 88000.00",
                 "Sh. J. QQS: 12% | 88000.00", "BANKCARD | 88000.00")
     assert r.tax == Decimal("9428.57")
+
+
+def test_subttl_ends_the_item_region():
+    r = receipt("GRILLED BABY POTATO (R | 50,500", "TRUFFLE CREAM | 76,000", "SUBTTL | 126,500", "SUC CHG 6% | 7,590",
+                "PB1 10% | 13,409", "TOTAL | 147,499")
+    assert [i.name for i in r.items] == ["GRILLED BABY POTATO (R", "TRUFFLE CREAM"]

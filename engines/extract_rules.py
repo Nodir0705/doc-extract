@@ -904,7 +904,7 @@ def _money_cell(text: str) -> bool:
 
 # The item region ends at the first total or subtotal CELL after the first item line (so a card
 # slip printed above the items cannot end it, and "PB1 | 1,500" below a Subtotal is no item).
-ITEM_END_WORDS = TOTAL_WORDS + ("subtotal", "sub total", "sub-total", "net total", "tolov uchun")
+ITEM_END_WORDS = TOTAL_WORDS + SUBTOTAL_WORDS + ("tolov uchun",)      # SUBTTL / Sub Ttl: POS abbreviations
 
 
 def _item_end(rows: list[Row]) -> int:
