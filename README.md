@@ -228,19 +228,27 @@ masked card numbers are never amounts.
 ## VLM engines
 
 Both models are about 0.9B parameters and Apache-2.0. They run with `transformers` 5.17 on a GPU in
-a separate venv (torch is not a project dependency); see `engines/vlm.py`.
+a separate venv (torch is not a project dependency): `engines/vlm.py`, `eval/run_vlm.py`.
 
-- **Xiaomi-OCR-0** reads the receipt straight into JSON with its key-information prompt, here
-  with our `Receipt` fields as the schema. Its model card uses a SROIE receipt as the example,
-  so SROIE (and CORD) scores may be contaminated; the Uzbek receipts were published after
-  both models were released.
-- **PaddleOCR-VL-1.6** has no free-form prompt. Its `Spotting:` task returns text lines with
-  boxes, which go through the same `layout.py` + `extract_rules.py` as PP-OCR.
-- Gotcha: PaddleOCR-VL-1.6 ships with `"use_cache": false`. Without `use_cache=True` in
-  `generate()` one receipt took 372 s instead of 12 s.
-- Images are downscaled to about 1 MP before the processor (Xiaomi's default allows 16 MP).
+- **Xiaomi-OCR-0** reads the receipt straight into JSON with its key-information prompt and our
+  fields as the schema. **PaddleOCR-VL-1.6** has no free-form prompt; its `Spotting:` lines
+  (text + 8 `<|LOC_n|>` corner tokens) go through the same `layout.py` + `extract_rules.py` as PP-OCR.
+- Every engine reads the same page: the photo turned upright by the PP-OCR orientation step.
+- Contamination: the Xiaomi-OCR-0 card uses a SROIE receipt as its extraction example and CORD
+  is a common training set, so their SROIE/CORD scores may be inflated. The Uzbek receipts
+  were published in November 2026, after both models (2026-05-28, 2026-09-30).
 
-Results: see below (filled in as runs finish).
+Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
+
+| Setting | Finding on dev | Decision |
+|---|---|---|
+| Input resolution | at 1 MP both models read "2026" as "2016"; Xiaomi dates 5/12 → 12/12 at 2.5 MP (12 photos) | Xiaomi 2.5 MP, PaddleOCR-VL 1.6 MP (its documented spotting maximum) |
+| Xiaomi prompt v1 (field names only) | tax ID 3%, receipt number 1%, fiscal sign 6% on 72 photos: the 14-digit JSHSHR went into `receipt_number` | replaced |
+| v2 (hints as values) | the model copied the hints back ("cash or card") | dropped |
+| v3 (label names in the keys, empty values, cash/card amounts) | on 12 photos: tax ID 6 vs 1, fiscal sign 6 vs 0 | **used** |
+| PaddleOCR-VL `use_cache` | ships `false`: 372 s instead of 12 s per receipt | `use_cache=True` |
+
+Results: filled in below as the runs finish.
 
 ---
 
