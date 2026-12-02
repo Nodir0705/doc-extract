@@ -4,7 +4,12 @@ Produced by a multi-agent workflow: one analyst per field read the DEV failure d
 (Uzbek, SROIE-dev, CORD-validation) plus the source code, grouped failures by root cause and
 proposed general rule changes. Review by 3 skeptic lenses (generality / regression /
 diagnosis) was interrupted by network failures: only the DATE proposals were reviewed.
-The TOTAL analyst did not finish. **No proposal below has been implemented yet.**
+The TOTAL analyst did not finish.
+
+**Status (2026-12-03):** implemented one at a time on branch `round1`; what was kept, what was
+rejected and why, and the before/after sealed-test numbers are in the README section
+"Round 1 results". The total analysis was redone by hand from the dev dumps (non-total "total"
+lines, rounding, tendered minus change).
 
 Long digit runs (tax IDs, fiscal signs) and personal names from the unlicensed Uzbek
 dataset are masked as `<id>` / `<person name>`.

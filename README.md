@@ -21,13 +21,13 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Synthetic receipt generator (uz-Latn / ru / en, rotations, word + line boxes) | ✅ done |
 | Real datasets: Uzbek fiscal receipts, CORD v2, SROIE (+ dev/test protocol) | ✅ done |
 | Classic OCR engine: PP-OCRv6 detector + PP-OCRv5 Cyrillic recognizer (ONNX, CPU) | ✅ done, tuned |
-| Page orientation, deskewed row grouping, rule-based field extraction | ✅ first version |
-| Measurement: text CER, field accuracy, dev scoreboard, sealed test baselines | ✅ done |
-| Error analysis round 1 (multi-agent, dev data) | ⚠️ partial: [docs/error-analysis-round1.md](docs/error-analysis-round1.md), **not implemented yet** |
-| VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) on Kaggle GPU | ⏳ not started |
+| Page orientation, deskewed row grouping, rule-based field extraction | ✅ round 1 done |
+| Measurement: text CER, field accuracy, dev scoreboard (+ per-receipt diff), sealed tests | ✅ done |
+| Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
+| VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) | 🚧 code in `engines/vlm.py`, see [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 111 passing.
+**Tests:** `uv run pytest` → 144 passing.
 
 ---
 
@@ -41,7 +41,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 111 passed
+uv run pytest -q                                      # expect: 144 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -49,38 +49,46 @@ uv run python scripts/download_external.py uzbek cord cord-val sroie
 # 3. Synthetic benchmark (deterministic: same seed = same images)
 uv run python -m data_gen.generate --n 90 --out data/bench_synth --seed 123
 
-# 4. First scoreboard run OCRs every dev set and fills results/ocr_cache/ (~20 min on an M2 CPU).
+# 4. OCR every dev image into results/ocr_cache/ in parallel (~10 min with 3 workers), then score.
 #    RapidOCR downloads its ONNX models (~30 MB) on the first call.
+uv run python -m eval.warm_cache --workers 3 --threads 2
 uv run python -m eval.scoreboard --save baseline
 ```
+
+**The Uzbek dataset changes upstream.** Its author added 5 receipts on 2026-11-30 (h15, h16,
+r38, r39, r40). They were never used to write rules, so they are a small sealed test set,
+`uzbek-fresh`; the Uzbek dev set stays the original 72 photos (`eval/run_field_eval.py`,
+`UZBEK_FRESH`). If more receipts appear upstream, add them to that set, not to dev.
 
 **Fonts for the synthetic generator.** `data_gen/render.py` needs one font that covers
 Latin + Cyrillic: macOS uses Arial Unicode automatically; on Linux install `fonts-noto-cjk`;
 anywhere else set `DOC_FONT=/path/to/font.ttf`.
 
-**Check your setup matches.** The dev scoreboard at the current commit should print
-approximately (±1 receipt from different CPUs / ONNX builds):
+**Check your setup matches.** The dev scoreboard at the end of round 1 (commit `3814e80`,
+measured on a Linux PC) should print approximately (±2 receipts from different CPUs / ONNX
+builds; the synthetic set also depends on the font):
 
 | Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) |
 |---|---|---|---|---|
-| Total | 95.8% | 73.9% | 75.5% | 95.6% |
-| Date | 95.8% | 97.5% | — | 93.3% |
-| VAT | 81.7% | — | 6.5% | 97.3% |
-| Tax ID | 78.3% | — | — | 95.9% |
-| Receipt number (fiscal) | 70.8% | — | — | — |
-| Fiscal sign | 80.6% | — | — | — |
-| Payment method | 98.5% | — | — | — |
-| Shop legal name | 43.8% | 73.5% | — | 100% |
-| Items F1 | 74.4% | — | 22.6% | 79.0% |
+| Total | 97.2% | 91.9% | 96.9% | 97.8% |
+| Date | 97.2% | 97.9% | — | 93.3% |
+| VAT | 94.4% | — | 73.9% | 96.0% |
+| Tax ID | 81.7% | — | — | 91.8% |
+| Receipt number (fiscal) | 93.1% | — | — | — |
+| Fiscal sign | 93.1% | — | — | — |
+| Payment method | 97.0% | — | — | — |
+| Shop legal name | 50.0% | 93.6% | — | 97.8% |
+| Items F1 | 79.5% | — | 78.9% | 93.3% |
 
 ---
 
 ## How it works
 
 ```
-photo ─► orient.py ─► PP-OCR (det v6 + rec v5 Cyrillic + angle cls) ─► postprocess.py ─► layout.py ─► extract_rules.py ─► Receipt
-         upright        RapidOCR / ONNX Runtime, CPU                    mixed-alphabet      rows,        rules: total, date,     (Pydantic)
-         page                                                           fix "Фaйз"          deskewed     VAT, IDs, items, ...
+photo ─► orient.py ─► PP-OCR (det v6 + rec v5 Cyrillic) ─► postprocess.py ─► layout.py ─► extract_rules.py ─► Receipt
+         upright        RapidOCR / ONNX Runtime, CPU          mixed-alphabet      rows,        rules: total, date,     (Pydantic)
+         page           (+ 180° re-read if the page            fix "Фaйз"          deskewed     VAT, IDs, items, ...
+                        vote flipped it or rows look mirrored)
 ```
 
 | Module | What it does |
@@ -91,18 +99,21 @@ photo ─► orient.py ─► PP-OCR (det v6 + rec v5 Cyrillic + angle cls) ─�
 | `data_gen/` | Synthetic receipts: label first → render with word/line boxes → augment (perspective, shadow, blur, JPEG, 90/180/270°) |
 | `loaders/` | Adapters: Uzbek fiscal receipts, CORD, SROIE → one `Sample` format |
 | `engines/ppocr.py` | Classic OCR engine (settings documented with the measurements behind them) |
-| `engines/orient.py` | Upright page: box shape (sideways) + angle-classifier vote (upside down) |
+| `engines/orient.py` | Upright page: box shape (sideways) + angle-classifier vote (upside down) + a post-OCR mirrored-layout check |
+| `engines/vlm.py` | Xiaomi-OCR-0 and PaddleOCR-VL-1.6 behind the same contracts (GPU, separate venv) |
 | `engines/layout.py` | OCR boxes → rows, after removing the page tilt |
 | `engines/extract_rules.py` | Rule-based field extraction (voted total, payment fallback, fiscal IDs, items…) |
 | `engines/cache.py` | OCR disk cache keyed by engine name + engine source hash + image |
-| `eval/` | Metrics, benchmarks, scoreboard, failure dumps, error report |
+| `eval/` | Metrics, benchmarks, scoreboard (+ per-receipt diff), parallel OCR cache, failure dumps |
 
-### Measured engine decisions (72 real Uzbek photos)
+### Measured engine decisions (72 real Uzbek photos unless noted)
 
 | Change | Effect | Decision |
 |---|---|---|
 | PP-OCRv5 **Cyrillic** recognizer instead of PP-OCRv6 | synthetic CER 1.6% vs 17.8% (v6 cannot output Cyrillic) | ✅ |
-| Angle classifier on | total read 71% → 99%; sideways photos 7% → 100% | ✅ |
+| Angle classifier on (measured without page orientation) | total read 71% → 99%; sideways photos 7% → 100% | ✅ superseded below |
+| Re-read at 180° when rows look mirrored (amounts left of labels) | the page vote flipped 5 of 6 flipped CORD-val pages wrongly; +3 CORD totals, +1 Uzbek | ✅ |
+| Per-crop classifier OFF once the page is upright, both orientations read when the vote flips | crops like "8000" were flipped to "0008" on upright pages; dev totals +11 receipts over 4 sets | ✅ |
 | Mixed-script fixer (`Фaйз` → `Файз`, `ИHH` → `ИНН`) | shop name read 81% → 86% | ✅ |
 | Medium detector | dates better, items/total worse, 2.5–5× slower | option only |
 | CoreML execution provider | 3.3× **slower** (dynamic shapes) | ❌ |
@@ -124,37 +135,112 @@ measured once before and once after an optimization round, and both numbers are 
 | CORD validation (98 receipts) | dev | official CORD split |
 | **SROIE test (428 receipts / 113 shops)** | **sealed test** | no shop appears in both halves |
 | **CORD test (95 receipts)** | **sealed test** | official CORD split |
+| **Uzbek fresh (5 receipts: h15, h16, r38, r39, r40)** | **sealed test** | added upstream after the rules were written |
 
 Splitting SROIE by receipt id leaked: 508 of 711 receipts came from shops in both halves.
 Known mild contaminations: CORD test was used while building its loader; SROIE date
 formats shaped `parse_date`.
 
-**Sealed baseline** (commit ed0f12c, before generalization work):
+**Sealed test, before and after round 1.** Both columns were measured on the same Linux PC,
+once each, with only aggregate numbers kept. "Before" is commit `3738a70`
+(the rules of `ed0f12c`; the earlier Mac measurement gave the same 67 / 95 / 57 / 67 / 5 / 22%).
+"After" is commit `3814e80`.
 
-| Field | SROIE test | CORD test |
+| Field | SROIE test (428) before → after | CORD test (95) before → after |
 |---|---|---|
-| Total | 67% | 67% |
-| Date | 95% | — |
-| Shop name | 57% | — |
-| VAT | — | 5% |
-| Items F1 | — | 22% |
+| Total | 66.6% → **80.6%** | 67.4% → **80.0%** |
+| Date | 94.9% → 95.8% | — |
+| Shop name | 57.2% → **74.1%** | — |
+| VAT | — | 4.9% → **73.2%** (n=41) |
+| Items F1 | — | 21.6% → **67.2%** |
 
-The gap between Uzbek dev (total 96%) and the sealed sets (67%) is the honest picture: the
-rules fit Uzbek fiscal layouts and do not yet generalize to unseen layouts.
+Uzbek fresh, in receipts (too few for percentages), before → after: total 5/5 → 5/5, date
+5/5 → 5/5, fiscal sign 3/5 → 5/5, receipt number 4/5 → 4/5, payment 4/5 → 4/5, shop name
+4/4 → 4/4, VAT 3/4 → 3/4, tax ID 2/4 → 2/4, items F1 1.5/5 → 1.0/5.
+
+The rules now generalize much better to unseen layouts, but the dev/test gap is still real:
+SROIE total 91.9% on dev vs 80.6% on test, CORD 96.9% vs 80.0%. Dev numbers are optimistic
+because every rule in round 1 was written from dev failures.
 
 ### Commands
 
 ```bash
-uv run python -m eval.scoreboard --compare baseline            # after every change: deltas per dev set
-uv run python -m eval.run_field_eval --data uzbek               # per-split table (also: sroie --split dev, cord-val, synth)
+uv run python -m eval.warm_cache --workers 3 --threads 2        # after an engine change: re-OCR dev in parallel
+uv run python -m eval.scoreboard --compare baseline --diff      # deltas per dev set + every receipt that flipped
+uv run python -m eval.scoreboard --save <name>                  # snapshot to compare later changes with
 uv run python -m eval.dump_failures --data sroie --fields total date merchant_name   # dev failures only
-uv run python -m eval.error_report total vat                    # list failures of the last Uzbek run
+uv run python -m eval.run_field_eval --data uzbek               # per-split table (also: sroie --split dev, cord-val, synth)
 uv run python -m eval.run_text_eval --recs v6 cyrillic          # recognizer CER on synthetic
-uv run python -m eval.run_uzbek_eval                            # "was it read at all" on real Uzbek photos
-# Sealed test, ONCE at the end of a round:
+# Sealed test, ONCE at the end of a round (aggregates only; delete per-receipt files after):
+uv run python -m eval.warm_cache --sets sroie-test cord uzbek-fresh
 uv run python -m eval.run_field_eval --data sroie --split test
 uv run python -m eval.run_field_eval --data cord
+uv run python -m eval.run_field_eval --data uzbek-fresh
 ```
+
+---
+
+## Round 1 results (2026-12-03)
+
+The proposals in [docs/error-analysis-round1.md](docs/error-analysis-round1.md) were applied
+one at a time on a work branch (`round1`), each measured on the dev scoreboard and kept only
+if no dev set lost more than one receipt. Whole round, dev, start → end (receipts that flipped):
+
+| Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) |
+|---|---|---|---|---|
+| Total | 94.4 → 97.2% | 73.1 → 91.9% (+54 / −1) | 77.6 → 96.9% (+19) | 96.7 → 97.8% |
+| Date | 95.8 → 97.2% | 97.2 → 97.9% | — | 93.3% |
+| VAT | 78.9 → 94.4% (+11) | — | 6.5 → 73.9% (+31) | 96.0% |
+| Receipt number | 69.4 → 93.1% (+17) | — | — | — |
+| Fiscal sign | 81.9 → 93.1% (+8) | — | — | — |
+| Payment | 98.5 → 97.0% (−1) | — | — | — |
+| Shop name | 43.8 → 50.0% (+4) | 73.5 → 93.6% (+57) | — | 97.8% |
+| Items F1 | 75.0 → 79.5% | — | 22.8 → 78.9% | 79.3 → 93.3% |
+
+The sealed-test result of the round is in [the protocol section](#evaluation-protocol-dev--sealed-test).
+
+**Kept** (one commit each, deltas in the commit messages): mirrored-layout re-read (U1);
+per-crop classifier off + two-way orientation check (U4, second version); OCR-tolerant
+dates (date P1); amount after the total keyword; non-total "total" lines, rounded total,
+tendered − change; one-letter misreads of "total"; amount-token noise repair on the
+extraction side (U2; `parse_amount` for labels unchanged); VAT keywords and OCR variants of
+QQS (VAT P1), subtotal arithmetic (P2), zero-VAT receipts (P3), per-item VAT sums (P4);
+legal-entity suffixes (merchant P1), document titles and photo background (P5), wrapped
+names (P4); compact and two-line items, item region ends at Subtotal, clean money cells
+(items P1-P4); fiscal-sign and receipt-number label variants and drifted values (ids 1-3);
+masked card numbers are never amounts.
+
+**Not kept or not done**, with the reason:
+- POS-vendor logo "ERA" skipped as a shop name (merchant P2): 18 up, 23 down. The Uzbek labels
+  use "ERA" as the name whenever no other brand line is printed; only one shop (Tinda, 15
+  photos) prints one. The remaining Uzbek shop-name misses are mostly this label convention
+  (legal name vs brand vs POS logo differs between receipts), not a rule gap.
+- First version of U4 (classifier off, no two-way check): lost the 3 CORD pages U1 rescues.
+- Folding every keyword through OCR confusions (U3): no dev receipt changed; only the narrow
+  "total" one-edit match was kept.
+- Date P2/P3 (glued dates, fuzzy month names): rejected by the review as single-receipt rules.
+- ids-4/ids-5 (PINFL check-digit repair, fuzzy STIR): one shop each. Items P5 (Uzbek item
+  naming) and U5 (row grouping) were not tried.
+- Unscored side effect checked: of 52 CORD-val receipts without a gold tax, 1 now gets a tax.
+
+---
+
+## VLM engines
+
+Both models are about 0.9B parameters and Apache-2.0. They run with `transformers` 5.17 on a GPU in
+a separate venv (torch is not a project dependency); see `engines/vlm.py`.
+
+- **Xiaomi-OCR-0** reads the receipt straight into JSON with its key-information prompt, here
+  with our `Receipt` fields as the schema. Its model card uses a SROIE receipt as the example,
+  so SROIE (and CORD) scores may be contaminated; the Uzbek receipts were published after
+  both models were released.
+- **PaddleOCR-VL-1.6** has no free-form prompt. Its `Spotting:` task returns text lines with
+  boxes, which go through the same `layout.py` + `extract_rules.py` as PP-OCR.
+- Gotcha: PaddleOCR-VL-1.6 ships with `"use_cache": false`. Without `use_cache=True` in
+  `generate()` one receipt took 372 s instead of 12 s.
+- Images are downscaled to about 1 MP before the processor (Xiaomi's default allows 16 MP).
+
+Results: see below (filled in as runs finish).
 
 ---
 
@@ -163,26 +249,14 @@ uv run python -m eval.run_field_eval --data cord
 In priority order. Keep the protocol: one change at a time, measure with the scoreboard,
 keep it only if dev improves and no dev set regresses by more than one receipt.
 
-1. **Implement error-analysis round 1** ([docs/error-analysis-round1.md](docs/error-analysis-round1.md)).
-   28 proposals from 6 analysts (date, VAT, items, shop name, Uzbek IDs, upstream). Only the
-   date proposals were reviewed (network failures stopped the rest), and the **total** analyst
-   never finished, so treat them as unreviewed ideas. Suggested order:
-   - **Upstream first** (changes every downstream row, invalidates the OCR cache):
-     upside-down pages that `orient.py` misses (CORD: `66627 | Grand Total`), numbers split
-     across cells (`TOTAL | 20 | 000`).
-   - **Total:** take the amount **after** the keyword, never before it (`1 Total | 20.000` → 1 today).
-   - **VAT:** English `TAX`/`GST` keywords; tax line between Subtotal and Total found by
-     arithmetic (subtotal + service + tax = total); sum of per-item VAT when no total VAT line.
-   - **Date:** damaged separators (`03 11.2026`, `06-05~2018`), date glued to a counter.
-   - **Items:** quantity-first rows without an `x` (`2 | ITEM NAME | 40.000`).
-2. **Measure the sealed test once** and add the "after" column to the table above.
-3. **VLM engines on Kaggle** (free GPU): PaddleOCR-VL-1.6 and Xiaomi-OCR-0 behind the same
-   `Receipt` output, scored with `eval/field_metrics.py`. Compare on the sealed sets; on the
-   Uzbek set the comparison is biased toward the rules (they were tuned on it). Upload the
-   Uzbek data only as a **private** Kaggle dataset.
-4. **Collect 15–20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
-   unseen Uzbek test set. This is the most valuable data the project can get.
-5. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
+1. **Finish the VLM comparison** on the sealed sets and the Uzbek sets (section above).
+2. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
+   unseen Uzbek test set. Five arrived upstream (uzbek-fresh), far too few to compare
+   engines. This is the most valuable data the project can get.
+3. **Round 2 error analysis** on dev, especially SROIE/CORD totals (the dev/test gap) and
+   Uzbek items (79.5% F1). The sealed tests are spent for round 1: measure them again only at
+   the end of round 2.
+4. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
 name customers see; `receipt_number` = **fiscal** number (the one in the soliq.uz QR link).

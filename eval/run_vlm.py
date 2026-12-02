@@ -1,0 +1,124 @@
+"""Run an OCR vision-language model over dev or sealed sets and score it like the rules.
+
+    # 1. generate on the GPU, in the VLM venv (torch + transformers): fills results/vlm_cache/
+    ~/dx-vlm/.venv/bin/python -m eval.run_vlm gen --model xiaomi --task kie --sets uzbek-fresh uzbek
+    # 2. score on the CPU, in the project venv: reads the cache only, prints rules vs VLM
+    uv run python -m eval.run_vlm score --model xiaomi --task kie --sets uzbek-fresh uzbek
+
+Tasks: xiaomi kie (JSON straight to Receipt) | xiaomi text, paddle spotting, paddle ocr (text -> our
+layout + rules). Every engine reads the same upright page: the VLM gets the photo turned by the
+rotation the PP-OCR engine chose (taken from the OCR cache, so the OCR cache must be warm).
+Sealed sets (sroie-test, cord, uzbek-fresh) print aggregates only; nothing per receipt is saved.
+"""
+
+import argparse
+import json
+import time
+from collections import defaultdict
+from pathlib import Path
+
+from engines.cache import cached_read
+from eval.run_field_eval import samples
+
+SETS = {"uzbek": ("uzbek", None), "uzbek-fresh": ("uzbek-fresh", None), "cord-val": ("cord-val", None),
+        "cord": ("cord", None), "sroie-dev": ("sroie", "dev"), "sroie-test": ("sroie", "test"),
+        "synth": ("synth", None)}
+SEALED = {"uzbek-fresh", "cord", "sroie-test"}
+FIELDS = ["total", "date", "vat", "tax_id", "receipt_number", "fiscal_sign", "payment", "merchant_name", "items_f1"]
+
+
+def images(set_name: str):
+    name, split = SETS[set_name]
+    for image, gold, group, rid in samples(name):
+        if split and group != split:
+            continue
+        yield Path(image), gold, rid
+
+
+def _ppocr():
+    from engines.ppocr import PPOCREngine
+    return PPOCREngine(auto_orient=True)
+
+
+def gen(args) -> None:
+    from engines.vlm import MODELS
+    model = MODELS[args.model](vram_fraction=args.vram_gb / 16)
+    engine = _ppocr()
+    for s in args.sets:
+        todo = list(images(s))
+        t0 = time.perf_counter()
+        failed = 0
+        for n, (image, _, _) in enumerate(todo, 1):
+            try:
+                model.run(args.task, image, cached_read(engine, image).rotation)
+            except Exception as e:                      # one bad image (OOM, odd output) must not stop a long run
+                failed += 1
+                print(f"  FAILED {image.name}: {type(e).__name__}: {str(e)[:200]}", flush=True)
+                model.torch.cuda.empty_cache()
+            if n % 10 == 0 or n == len(todo):
+                print(f"[{args.model} {args.task} {s}] {n}/{len(todo)}  {time.perf_counter() - t0:.0f} s"
+                      f"  failed {failed}", flush=True)
+
+
+def to_receipt(task: str, raw: str):
+    from engines.extract_rules import extract
+    from engines.vlm import kie_to_receipt, spotting_to_lines, text_to_lines
+    if task == "kie":
+        return kie_to_receipt(raw)
+    return extract(spotting_to_lines(raw) if task == "spotting" else text_to_lines(raw))
+
+
+def score(args) -> None:
+    from engines.extract_rules import extract
+    from engines.vlm import MODELS, cache_path
+    from eval.field_metrics import compare
+    cls = MODELS[args.model]
+    engine = _ppocr()
+    for s in args.sets:
+        sums = {"rules": defaultdict(float), "vlm": defaultdict(float)}
+        counts, missing, latency, per = defaultdict(int), 0, [], []
+        for image, gold, rid in images(s):
+            ocr = cached_read(engine, image)
+            path = cache_path(cls.name, cls.model_id, args.task, image, ocr.rotation)
+            if not path.exists():
+                missing += 1
+                continue
+            d = json.loads(path.read_text(encoding="utf-8"))
+            latency.append(d["latency_ms"])
+            pred = to_receipt(args.task, d["raw"])
+            for who, p in (("rules", extract(ocr.lines)), ("vlm", pred)):
+                for f, v in compare(p, gold).items():
+                    sums[who][f] += v
+                    if who == "vlm":
+                        counts[f] += 1
+            if s not in SEALED:
+                per.append({"image": str(image), "receipt_id": rid, "vlm": pred.model_dump(mode="json"),
+                            "gold": gold.model_dump(mode="json")})
+        done = len(latency)
+        print(f"[{s}] {cls.name} {args.task}: {done} scored, {missing} not generated yet, "
+              f"{sum(latency) / max(1, done) / 1000:.1f} s/receipt")
+        print(f"    {'field':<15} {'rules (same images)':>22} {'VLM':>18}")
+        for f in FIELDS:
+            if counts[f]:
+                r, v, n = sums["rules"][f], sums["vlm"][f], counts[f]
+                print(f"    {f:<15} {r:7.1f} / {n:<4}= {r / n:6.1%}  {v:7.1f} / {n:<4}= {v / n:6.1%}")
+        if per and args.dump:
+            out = Path(f"results/vlm_{cls.name}_{args.task}_{s}.json")
+            out.write_text(json.dumps(per, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            print(f"    per-receipt (dev only): {out}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("mode", choices=["gen", "score"])
+    p.add_argument("--model", choices=["xiaomi", "paddle"], required=True)
+    p.add_argument("--task", choices=["kie", "text", "spotting", "ocr"], required=True)
+    p.add_argument("--sets", nargs="+", choices=list(SETS), required=True)
+    p.add_argument("--vram-gb", type=float, default=3.0, help="cap for the PyTorch allocator (GPU is shared)")
+    p.add_argument("--dump", action="store_true", help="score: save per-receipt predictions (dev sets only)")
+    args = p.parse_args()
+    gen(args) if args.mode == "gen" else score(args)
+
+
+if __name__ == "__main__":
+    main()
