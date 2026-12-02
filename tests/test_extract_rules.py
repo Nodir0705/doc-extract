@@ -282,3 +282,15 @@ def test_int3_receipt_repairs_a_short_zero_run():
     r = receipt("2 | Serbu 1 | 40.000", "2 | Choco Peanut Bread | 20.000", "TOTAL | 60.00", "CASH | 60.000",
                 "CHANGED | 0")
     assert r.total == Decimal("60000")
+
+
+def test_zero_vat_receipts():
+    r = receipt("1 Ikkinchi navli un", "1.000 Kg X 24 000.00", "Narx | 24 000.00", "QQS s1z | 8",
+                "MXIK | 01234567890123456", "To'lov uchun jami", "24 000.00 | UZS", "Jami QQS | 0.60")
+    assert r.tax == Decimal(0)
+    r = receipt("Hydrolife suv 1,5 л | 1*6,000=6,000", "В том числе НДС 0%", "ШК/А.л | 4780000000001/11144",
+                "ОБЩИЙ | 6,000", "UzCard | В ТОМ ЧИСЛЕ НДС | D")
+    assert r.tax == Decimal(0)
+    r = receipt("1.000 dona X 10 000.00", "QQS siz | 0", "1.000 dona X 11 200.00", "QQS 12% | 1 200.00",
+                "To'lov uchun jami | 21 200.00", "Jami QQS | 1 200.00")
+    assert r.tax == Decimal("1200.00")

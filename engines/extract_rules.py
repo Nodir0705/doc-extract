@@ -245,14 +245,25 @@ def _is_vat_row(text: str) -> bool:
     return True
 
 
+VAT_FREE = re.compile(r"qqs\s*s[i1l][z2]|без\s*ндс|ққс\s*сиз|ндс\s*не\s*облаг|(?:vat|tax)\s*(?:exempt|free)|non-?taxable")
+ZERO_RATE = re.compile(r"(?:qqs|ққс|ндс|vat|tax|gst)\W{0,3}0+(?:[.,]0+)?\s*%")     # "НДС 0%"; not "НДС 10%"
+
+
+def _vat_free(text: str) -> bool:
+    t = kw(text)
+    return bool(VAT_FREE.search(t) or ZERO_RATE.search(t))
+
+
 def _vat_amount(text: str) -> Decimal | None:
     """First amount AFTER the VAT keyword ('QQS JAMI 12.0%=739.29' -> 739.29, not a later number).
-    'QQS siz' / 'без НДС' (= without VAT) -> 0."""
+    'QQS siz' / 'без НДС' (= without VAT), or a 0% rate with no amount after it -> 0."""
     t = kw(text)
-    if re.search(r"qqs\s*s[i1l][z2]|без\s*ндс|ққс\s*сиз", t):
+    if VAT_FREE.search(t):
         return Decimal(0)
     m = VAT_KEY.search(text)
     values = amounts_in(text[m.end():]) if m else amounts_in(text)
+    if ZERO_RATE.search(t) and not any(v > 0 for v in values):
+        return Decimal(0)
     return values[0] if values else None
 
 
@@ -288,23 +299,37 @@ def _tax_by_arithmetic(rows: list[Row]) -> Decimal | None:
     return None
 
 
-def _vat(rows: list[Row], total_row: int) -> Decimal | None:
+def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decimal | None:
     total_vat, last = None, None
+    values, markers = [], 0
     for i, row in enumerate(rows):
         if not _is_vat_row(row.text):
             continue
+        markers += _vat_free(row.text)
         v = _vat_amount(row.text)
         nxt = rows[i + 1].text if i + 1 < len(rows) else ""
-        if v is None and sum(ch.isalpha() for ch in nxt) <= 4:
+        # value on the next row, but never an ID or barcode row ("ШК/А.л | 4780.../11144")
+        if v is None and sum(ch.isalpha() for ch in nxt) <= 4 and not re.search(r"\d{9,}|\d\s*/\s*\d", nxt):
             vals = amounts_in(nxt)
             v = vals[0] if vals else None
         if v is None:
             continue
+        values.append(v)
         if _has(row.text, ("jami", "итого", "всего", "total", "jam")) or i >= total_row:
             total_vat = v                                  # the receipt-level VAT line
         last = v
     if total_vat is None and last is None:
         return _tax_by_arithmetic(rows)
+    if total_vat is not None and total_vat > 0 and total:
+        # Every item says "QQS siz" (VAT-free) and the receipt-level line is a tiny amount: a
+        # misread 0.00 ("Jami QQS 0.60" with 1 VAT-free item, total 24 000).
+        item_lines = sum(any(QTY_PRICE.search(c.text) or PRICE_QTY_TOTAL.search(c.text) for c in r.cells)
+                         for r in rows)
+        others = list(values)
+        others.remove(total_vat)
+        if markers and markers >= item_lines and not any(v > 0 for v in others) \
+                and total_vat < Decimal("0.005") * total:
+            return Decimal(0)
     return total_vat if total_vat is not None else last
 
 
@@ -717,7 +742,7 @@ def _extract(rows: list[Row], currency: Currency | None) -> Receipt:
         date=date,
         time=time_,
         items=_items(rows, _item_end(rows), total),
-        tax=_vat(rows, total_row),
+        tax=_vat(rows, total_row, total),
         total=total if total is not None else Decimal(0),   # schema requires a total; 0 = "not found"
         currency=currency,
         payment_method=_payment(rows),
