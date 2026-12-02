@@ -8,6 +8,7 @@ Written for PATTERNS seen across shops, not for one shop's layout:
 - items are found by their "quantity x price" line; the name is the nearest text row above it
 """
 
+import contextvars
 import datetime as dt
 import re
 from collections import Counter
@@ -34,13 +35,54 @@ def kw(text: str) -> str:
 _NUMBER = re.compile(r"(?<!\d)(?:\d{1,3}(?:[   '’.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?!\d)")
 
 
+# How this receipt prints money, set by extract() for the receipt being read: "int3" = whole
+# amounts in 3-digit groups (IDR, UZS: "50.000"), "sp3d2" = space groups + 2 decimals ("32 000.00").
+_STYLE: contextvars.ContextVar[str | None] = contextvars.ContextVar("amount_style", default=None)
+
+
+def _amount_style(rows: list[Row]) -> str | None:
+    tokens = [t for r in rows for c in r.cells for t in re.findall(r"-?\d[\d.,]*\d(?!\s?%)", c.text)]
+    int3 = sum(bool(re.fullmatch(r"-?\d{1,3}(?:[.,]\d{3})+", t)) for t in tokens)
+    dec2 = sum(bool(re.search(r"\d[.,]\d{2}$", t)) for t in tokens)
+    if int3 >= 3 and int3 >= 3 * dec2:
+        return "int3"
+    texts = [c.text for r in rows for c in r.cells]
+    if sum(bool(re.search(r"(?<!\d)\d{1,3}(?: \d{3})+[.,]\d{2}(?!\d)", t)) for t in texts) >= 3:
+        return "sp3d2"
+    return None
+
+
+def _repair_amounts(text: str) -> str:
+    """OCR noise inside amount tokens (gold labels never pass through here: parse_amount is
+    unchanged). Separators: '54.,600' -> '54,600', '1.2,00' -> '12,00', '„' -> ','. Look-alikes
+    next to digits: '↑48.00' -> '148.00', 'RMO.47' -> 'RM0.47'. A CTC-collapsed or doubled run
+    of zeros, only when the receipt's own style says so: '60.00' / '66,5000' -> '60.000' / '66,500'
+    on int3 receipts, '15 00.00' -> '15 000.00' on sp3d2 receipts."""
+    s = text.replace("„", ",")
+    s = re.sub(r"[↑]|[зЗ](?=\d)", lambda m: "1" if m.group() == "↑" else "3", s)
+    s = re.sub(r"(?<=\d[.,])[OoОо](?=\d)|(?<=\d)[OoОо](?=[.,]\d)|(?<=\b(?:RM|Rp|rm|rp))[OoОо](?=[.,]\d)", "0", s)
+    s = re.sub(r"(?<=\d)[.,]{2,}(?=\d)", lambda m: m.group()[-1], s)
+    s = re.sub(r"(\d)([.,])(\d{1,2})(?=(?!\2)[.,]\d)", r"\1\3", s)
+    style = _STYLE.get()
+    if style == "int3":
+        s = re.sub(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})*[.,])(0{1,2})(?![\d.,%]|\s%)", lambda m: m[1] + "000", s)
+        s = re.sub(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}0)0(?![\d.,])", r"\1", s)
+    elif style == "sp3d2":
+        s = re.sub(r"(?<!\d)(\d{1,3}) 00([.,]\d{2})(?!\d)", r"\1 000\2", s)
+    return s
+
+
 def amounts_in(text: str) -> list[Decimal]:
     """All money-looking numbers in a text, left to right.
 
-    Skipped: percentages ("12%") and long digit runs without decimals (IDs, card and phone numbers).
+    Skipped: percentages ("12%"), long digit runs without decimals (IDs, card and phone numbers)
+    and tokens that start with a separator (".00" is a misread, not zero).
     """
     out = []
+    text = _repair_amounts(text)
     for m in _NUMBER.finditer(text):
+        if m.start() >= 1 and text[m.start() - 1] in ".," and (m.start() < 2 or not text[m.start() - 2].isdigit()):
+            continue
         token = m.group().strip()
         if re.match(r"\s?%", text[m.end():]):              # "12%" and "10.00 %" are rates, not money
             continue
@@ -654,6 +696,14 @@ def _item_end(rows: list[Row]) -> int:
 
 def extract(lines, currency: Currency | None = None) -> Receipt:
     rows = group_rows(lines)
+    token = _STYLE.set(_amount_style(rows))
+    try:
+        return _extract(rows, currency)
+    finally:
+        _STYLE.reset(token)
+
+
+def _extract(rows: list[Row], currency: Currency | None) -> Receipt:
     total = _total(rows)
     total_row = next((i for i, r in enumerate(rows) if _has(r.text, TOTAL_WORDS) and not _has(r.text, NOT_TOTAL)),
                      len(rows))

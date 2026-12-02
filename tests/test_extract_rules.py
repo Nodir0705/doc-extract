@@ -258,3 +258,27 @@ def test_tendered_minus_change_settles_the_total():
     assert r.total == Decimal("10.00")
     r = receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000", "Change | 38,000")
     assert r.total == Decimal("62000")          # no total keyword read: tendered - change, not the cash
+
+
+def test_amount_noise_repair():
+    from engines.extract_rules import _STYLE
+    assert amounts_in("GRAND TOTAL. | 54.,600") == [Decimal("54600")]
+    assert amounts_in("Total Incl. of GST | ↑48.00") == [Decimal("148.00")]
+    assert amounts_in("TOTAL | 1.2,00") == [Decimal("12.00")]
+    assert amounts_in("Total | .00") == []
+    from engines.extract_rules import _repair_amounts
+    for keep in ("13:47:26", "04-11-2026", "12.05.18", "No.5", "TOTAL", "1,234.56", "20'350.00"):
+        assert _repair_amounts(keep) == keep
+    tok = _STYLE.set("int3")
+    try:
+        assert amounts_in("TOTAL | 60.00") == [Decimal("60000")]
+        assert amounts_in("Total | 66,5000") == [Decimal("66500")]
+        assert amounts_in("TAX 10.00 %") == []
+    finally:
+        _STYLE.reset(tok)
+
+
+def test_int3_receipt_repairs_a_short_zero_run():
+    r = receipt("2 | Serbu 1 | 40.000", "2 | Choco Peanut Bread | 20.000", "TOTAL | 60.00", "CASH | 60.000",
+                "CHANGED | 0")
+    assert r.total == Decimal("60000")
