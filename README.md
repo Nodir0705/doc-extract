@@ -272,7 +272,7 @@ Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
 | Input resolution | at 1 MP both models read "2026" as "2016"; Xiaomi dates 5/12 → 12/12 at 2.5 MP (12 photos) | Xiaomi 2.5 MP, PaddleOCR-VL 1.6 MP (its documented spotting maximum) |
 | Xiaomi prompt v1 (field names only) | tax ID 3%, receipt number 1%, fiscal sign 6% on 72 photos: the 14-digit JSHSHR went into `receipt_number` | replaced |
 | v2 (hints as values) | the model copied the hints back ("cash or card") | dropped |
-| v3 (label names in the keys, empty values, cash/card amounts) | on 12 photos: tax ID 6 vs 1, fiscal sign 6 vs 0 | **used** |
+| v3 (label names in the keys, empty values, cash/card amounts) | on 12 photos: tax ID 6 vs 1, fiscal sign 6 vs 0 | kept in v4 |
 | PaddleOCR-VL `use_cache` | ships `false`: 372 s instead of 12 s per receipt | `use_cache=True` |
 | Token cap 2048 | 7/72 Xiaomi outputs unparseable (the item list ran into the cap before the total), 13/72 PaddleOCR-VL cut off | cap 4096, item list last in the schema (**v4**), cut-off JSON parsed |
 | PaddleOCR-VL greedy loops | 13/72 photos loop ("n1n1n1…", one line 683 times) | `no_repeat_ngram_size=30` for spotting |
@@ -314,9 +314,9 @@ the VLMs' training data; uzbek-fresh is only 5 receipts.
 | CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% |
 | | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** |
 | | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% |
-| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | (running) | 81.3% |
-| | Date | 95.8% | **98.8%** (p=0.004) | | 97.9% |
-| | Shop name | 74.1% | 79.2% (p=0.09) | | 74.1% |
+| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | 83.4% (p=0.017) | 81.3% |
+| | Date | 95.8% | **98.8%** (p=0.004) | 97.2% (p=0.26) | 97.9% |
+| | Shop name | 74.1% | 79.2% (p=0.09) | 76.9% (p=0.023) | 74.1% |
 | uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 |
 | | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** |
 | | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 |
