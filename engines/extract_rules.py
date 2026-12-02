@@ -463,7 +463,31 @@ def _receipt_number(rows: list[Row]) -> str | None:
         m = re.search(r"(?:chek|check|чек|receipt)\s*(?:no\.?|#|№|n)?\s*[:№#]?\s*(\d{2,10})(?![\d\-./])", t)
         if m and plain is None:
             plain = m[1]
-    return explicit or plain
+    return explicit or plain or _chek_drifted(rows)
+
+
+_CHEK = re.compile(r"(?:chek|чек)\s*(?:no\.?|#|№|n)?\s*[:№#]?")     # a BARE label cell
+_SHORT = re.compile(r"[#№]?\s*(\d{2,8})")                       # not a 9-digit STIR or a date
+
+
+def _chek_drifted(rows: list[Row]) -> str | None:
+    """A bare 'Chek' cell with no number (ERA POS two-column header): the number drifted later
+    in the row (past the date) or to the row above or below. Ambiguity -> None."""
+    def texty(cell) -> bool:                                         # a text label owns the cell after it
+        return sum(ch.isalpha() for ch in cell.text) >= 3
+    for i, row in enumerate(rows):
+        for c, cell in enumerate(row.cells):
+            if not _CHEK.fullmatch(kw(cell.text).strip()):
+                continue
+            for k in range(c + 1, len(row.cells)):
+                m = _SHORT.fullmatch(row.cells[k].text.strip())
+                if m and (k == c + 1 or not texty(row.cells[k - 1])):
+                    return m[1]
+            cands = {m[1] for j in (i - 1, i + 1) if 0 <= j < len(rows) for k in range(1, len(rows[j].cells))
+                     if (m := _SHORT.fullmatch(rows[j].cells[k].text.strip())) and not texty(rows[j].cells[k - 1])}
+            if len(cands) == 1:
+                return cands.pop()
+    return None
 
 
 # "Fiskal imzo", "Fiskal imza", "Fiskal belgi", "FIskal beIgI", "Fiskal belg!" (OCR confuses I, l, 1, !)

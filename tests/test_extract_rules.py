@@ -320,3 +320,13 @@ def test_receipt_number_label_with_q_read_as_g():
                 "FM raqani : LG420230000001 | Chek ragami: 66550")
     assert r.receipt_number == "66550"
     assert receipt("Chek ragami: 113691 K versiyai Pos V5.0", "Jami | 100").receipt_number == "113691"
+
+
+def test_bare_chek_label_takes_the_drifted_number():
+    r = receipt("STIR/JSHSHR | FARG'ONA SHAHRI | 301234567", "Sana va vaqt | Chek | 04-11-2026 13:47:26 | 36785",
+                "Savdo raqami | 12345678901234")
+    assert r.receipt_number == "36785"
+    r = receipt("STIR/JSHSHR | ko'chasi, 1-uy | 301234567", "Sana va vaqt | Chek | 24-11-2026 20:24:10",
+                "Savdo raqami | 12345678901234 | 22028", "Savdo")
+    assert r.receipt_number == "22028"
+    assert receipt("Sana | 03.11.2026 17:16", "Chek", "Operatsiya raqami | 21134").receipt_number is None
