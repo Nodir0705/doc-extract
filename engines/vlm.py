@@ -110,7 +110,8 @@ class _HF:
         self.processor = AutoProcessor.from_pretrained(self.model_id)
         self.model = AutoModelForImageTextToText.from_pretrained(self.model_id, dtype=dtype).to(device).eval()
 
-    def generate(self, image, prompt: str, max_new_tokens: int = 4096, **proc_kwargs) -> str:
+    def generate(self, image, prompt: str, max_new_tokens: int = 4096, gen_kwargs: dict | None = None,
+                 **proc_kwargs) -> str:
         messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}]}]
         inputs = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True,
                                                     return_dict=True, return_tensors="pt", **proc_kwargs)
@@ -118,7 +119,8 @@ class _HF:
         with self.torch.inference_mode():
             # use_cache: PaddleOCR-VL ships with "use_cache": false, which re-reads the whole prompt
             # (about 1300 image tokens) for every new token: 6 min instead of seconds per receipt
-            out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False, use_cache=True)
+            out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False, use_cache=True,
+                                      **(gen_kwargs or {}))
         return self.processor.decode(out[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True)
 
     def run(self, task: str, image: Path, rotation: int = 0) -> dict:
@@ -146,7 +148,9 @@ def _spotting(m: "_HF", img) -> str:
     ip = m.processor.image_processor                 # transformers 5.17: min pixels live in .size
     size = {"shortest_edge": getattr(ip, "min_pixels", None) or (ip.size or {}).get("shortest_edge"),
             "longest_edge": max(m.max_pixels, 2048 * 28 * 28)}
-    return m.generate(img, "Spotting:", images_kwargs={"size": size})
+    # no 30-token span may repeat: stops greedy loops ("n1n1n1...", one line 683 times; 13 of 72 Uzbek
+    # dev photos) and cannot touch normal output, where every line carries different box tokens
+    return m.generate(img, "Spotting:", gen_kwargs={"no_repeat_ngram_size": 30}, images_kwargs={"size": size})
 
 
 class XiaomiOCR(_HF):
