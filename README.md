@@ -289,7 +289,7 @@ the paired receipts (indicative only: 72 photos of 51 receipts are not independe
 | Tax ID | 81.7% | 83.3% | 1.0 | 83.3% |
 | Receipt number (fiscal) | 93.1% | 29.2% | <0.001 | 93.1% |
 | Fiscal sign | 93.1% | 65.3% | <0.001 | 94.4% |
-| Payment | 97.0% | 69.7% | <0.001 | 97.0% |
+| Payment | 97.0% | 89.4% | 0.13 | 97.0% |
 | Shop name | 50.0% | 53.1% | 0.80 | 50.0% |
 | Items F1 | 83.3% | 58.5% | — | 83.3% |
 
@@ -297,7 +297,9 @@ Before the resolution and token-cap fixes the same model scored 86-89% on total 
 tax ID: most of the first gap was preprocessing, not the model. Xiaomi-OCR-0 reads totals,
 dates, tax IDs and shop names as well as the tuned rules, but it does not know the Uzbek
 fiscal conventions (it returns the shop's counter or the 14-digit PINFL as the receipt
-number, and confuses the fiscal module ID with the fiscal sign).
+number, and confuses the fiscal module ID with the fiscal sign). It also tends to copy the
+total into both the cash and the card field; that is read as a card payment unless the two
+amounts add up to the total.
 
 Speed on the shared PC: PP-OCR 4-6 s per photo on 2 CPU threads (1.2 s on an M2 with all
 cores); Xiaomi-OCR-0 about 9 s and PaddleOCR-VL about 18 s per photo on a shared RTX 4070 Ti

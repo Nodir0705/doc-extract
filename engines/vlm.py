@@ -16,6 +16,7 @@ published in November 2026, after both models were released.
 
 import hashlib
 import json
+from decimal import Decimal
 import re
 import time
 from pathlib import Path
@@ -210,25 +211,28 @@ def _json_block(raw: str) -> dict:
     return d
 
 
-def _paid_by(d: dict) -> tuple[bool, bool]:
-    """(paid by cash, paid by card) from the v3 'paid_*' keys, whatever the model did to them.
-    The key name decides cash or card; a positive amount, or a non-numeric value such as
-    "UZCARD" or a masked card number, means this way was used."""
-    cash = card = False
+def _paid_by(d: dict, total) -> tuple[bool, bool]:
+    """(paid by cash, paid by card) from the v3/v4 'paid_*' keys, whatever the model did to them.
+    The key name decides cash or card. Card evidence: a positive amount, or words such as
+    "UZCARD", "Shaxsiy karta" or a masked card number. The model often copies the total into BOTH
+    fields, so it is a mixed payment only when the two amounts add up to the total."""
+    amounts = {"cash": Decimal(0), "card": Decimal(0)}
+    card_words = False
     for k, v in d.items():
         if not isinstance(k, str) or not k.lower().startswith("paid"):
             continue
         v = str(v or "").strip()
-        if re.fullmatch(r"[\d\s.,'’]*", v):
-            if not (parse_amount(v) or 0) > 0:
-                continue
-        elif not re.search(r"[A-Za-z*]", v):
-            continue
         name, _, hint = k.lower().partition(" (")
-        if "card" in name or (("cash" not in name) and re.search(r"naqdsiz|card|karta", hint)):
-            card = True
-        else:
-            cash = True
+        way = "card" if "card" in name or ("cash" not in name and re.search(r"naqdsiz|card|karta", hint)) else "cash"
+        amount = parse_amount(v) if re.fullmatch(r"[\d\s.,'’]*(?:uzs|so'?m|сум)?", v.lower()) else None
+        if amount:
+            amounts[way] = max(amounts[way], amount)
+        elif way == "card" and re.search(r"[A-Za-z*]", v):
+            card_words = True
+    cash, card = amounts["cash"] > 0, amounts["card"] > 0 or card_words
+    if cash and card and not (total and amounts["card"] and abs(amounts["cash"] + amounts["card"] - total)
+                              <= Decimal("0.01") * total):
+        return False, True                         # the total copied into both fields: not a split payment
     return cash, card
 
 
@@ -255,7 +259,7 @@ def kie_to_receipt(raw: str) -> Receipt:
             items.append(LineItem(name=str(it.get("name") or "?"), quantity=parse_amount(str(it.get("quantity") or "")),
                                   unit_price=parse_amount(str(it.get("price") or "")), total_price=total))
     tax = parse_amount(s("total_tax") or s("vat_amount"))
-    cash, card = _paid_by(d)
+    cash, card = _paid_by(d, parse_amount(s("total_amount")))
     payment = (PaymentMethod.MIXED if cash and card else PaymentMethod.CARD if card else
                PaymentMethod.CASH if cash else _payment(s("payment_method")))
     return Receipt(

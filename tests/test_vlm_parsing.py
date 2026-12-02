@@ -73,3 +73,11 @@ def test_cut_off_json_still_gives_the_fields_before_the_cut():
 def test_v4_schema_puts_items_last():
     from engines.vlm import KIE4_SCHEMA
     assert list(KIE4_SCHEMA)[-1] == "items" and len(KIE4_SCHEMA) == 11
+
+
+def test_total_copied_into_cash_and_card_is_not_mixed():
+    r = kie_to_receipt('{"total_amount": "8933,33", "paid_baff (Naqd /  | Cash)": "8933,33",'
+                       ' "paid_card (Naqdsiz / Karta / Card)": "8933,33"}')
+    assert r.payment_method.value == "card"
+    r = kie_to_receipt('{"total_amount": "100", "paid_cash (Naqd)": "40", "paid_card (Naqdsiz)": "60"}')
+    assert r.payment_method.value == "mixed"
