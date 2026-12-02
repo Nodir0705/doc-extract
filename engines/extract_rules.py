@@ -127,20 +127,21 @@ TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", 
                "jami", "jani", "jam1", "jam", "итого", "итог", "всего", "к оплате", "общий", "общая сумма",
                "total", "grand total", "due", "to be paid", "payable")
 VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
-NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "qaytim", "сдача", "change")
+NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "nagd", "qaytim", "сдача",
+                         "change")
 # Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
 # not the amount paid (but "Sub Total" still ends the item region).
 NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs",
                               "date")       # "Due Date: 12/05/2018"
 HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "check", "чек", "receipt",
                 "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
-NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
+NOISE_WORDS = VAT_WORDS + ("nagd", "nagdsiz", "mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
                            "terminal", "karta", "naqd", "naqdsiz", "uzcard", "humo", "visa", "savdo", "bank",
                            "card", "qaytim", "chegirma", "smena", "kassa", "operatsiya", "javob", "versiyasi",
                            "fiskal", "fm", "seriya", "остаток", "сдача", "скидка", "bankcard", "keshbek")
-CARD_WORDS = ("naqdsiz", "karta", "bank kartasi", "plastik", "uzcard", "humo", "visa", "mastercard",
+CARD_WORDS = ("naqdsiz", "nagdsiz", "karta", "bank kartasi", "plastik", "uzcard", "humo", "visa", "mastercard",
               "bankcard", "cashless", "card", "безнал*", "карт*", "банковск*")
-CASH_WORDS = ("naqd", "naqd pul", "налич*", "cash")
+CASH_WORDS = ("naqd", "nagd", "naqd pul", "налич*", "cash")          # nagd: q read as g
 CHANGE_WORDS = ("qaytim", "сдача", "change", "change due")
 LEGAL_MARKERS = ("mchj", "m.ch.j", "ooo", "ооо", "xk", "yatt", "ип", "ip", "aj", "llc", "chp", "xususiy")
 
@@ -873,7 +874,9 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
         if not _money_cell(row.cells[-1].text):
             continue
         vals = amounts_in(row.cells[-1].text)
-        if len(vals) != 1 or vals[0] <= 0 or (ceiling and vals[0] > ceiling):
+        # a 0 price is an item only as a printed zero ("- Sedang | 0", toppings, free bags)
+        zero_ok = bool(re.fullmatch(r"\s*0(?:[.,]0{1,2})?\s*", row.cells[-1].text))
+        if len(vals) != 1 or (vals[0] <= 0 and not zero_ok) or vals[0] < 0 or (ceiling and vals[0] > ceiling):
             continue
         parts = _compact_parts([c.text for c in row.cells[:-1]], vals[0])
         if parts is None or not _is_name_text(parts[0]) or re.search(r"\d{6}", parts[0]):

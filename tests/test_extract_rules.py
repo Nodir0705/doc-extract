@@ -405,3 +405,8 @@ def test_subttl_ends_the_item_region():
     r = receipt("GRILLED BABY POTATO (R | 50,500", "TRUFFLE CREAM | 76,000", "SUBTTL | 126,500", "SUC CHG 6% | 7,590",
                 "PB1 10% | 13,409", "TOTAL | 147,499")
     assert [i.name for i in r.items] == ["GRILLED BABY POTATO (R", "TRUFFLE CREAM"]
+
+
+def test_printed_zero_price_modifier_is_an_item():
+    r = receipt("Seaweed Chicken | 42,000", "- Sedang | 0", "Total | 42,000", "Cash | 50,000", "Change | 8,000")
+    assert [(i.name, i.total_price) for i in r.items] == [("Seaweed Chicken", 42000), ("- Sedang", 0)]
