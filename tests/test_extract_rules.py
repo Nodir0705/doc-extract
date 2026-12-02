@@ -304,3 +304,12 @@ def test_receipt_vat_is_the_sum_of_per_item_lines():
     r = receipt("1× 200 | = 200", "sh.J QQS (12%) | 21.43", "1× 300 | = 300", "sh.J QQS (12%) | 32.14",
                 "Savdo: | 500,00", "sh.j. QQS: | 53,57", "To'landi: | 500,00")
     assert r.tax == Decimal("53.57")
+
+
+def test_fiscal_sign_label_variants_and_drifted_value():
+    assert receipt("FM ID | LG420230000001", "Fiskal imza | 431234567890", "Siz").fiscal.fiscal_sign == "431234567890"
+    r = receipt("FM raqami: | LG420230000001 | 100060", "Virtual kassa S/R | 431234567890",
+                "Fiskal belgi: | Shaxsiy karta", "Karta turi:")
+    assert r.fiscal.fiscal_sign == "431234567890"
+    r = receipt("RRN | 600000000001", "Fiskal belgi:", "Jami | 100")
+    assert r.fiscal is None

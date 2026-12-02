@@ -466,14 +466,37 @@ def _receipt_number(rows: list[Row]) -> str | None:
     return explicit or plain
 
 
+# "Fiskal imzo", "Fiskal imza", "Fiskal belgi", "FIskal beIgI", "Fiskal belg!" (OCR confuses I, l, 1, !)
+SIGN_WORD = r"f[il1!|]?skal\s*(?:imz[oa0]|be[il1!|]g[il1!|]?)"
+SIGN_12 = re.compile(r"(?<![^\W\d_])(?<!\d)\d{12}(?!\d)")     # nothing glued on the left: not "LG4202..."
+
+
 def _fiscal(rows: list[Row]) -> FiscalInfo | None:
     text = " ".join(r.text for r in rows)
     module = re.search(r"\bFM\s*(?:ID|raqam[il1])?\s*[:№]?\s*([A-Z]{2}\d{10,14})", text, re.I)
-    # "Fiskal imzo", "Fiskal belgi", "FIskal beIgI" (OCR confuses I, l and 1), "FB:", "FP", "ФП"
-    sign = re.search(r"(?:\bFB|\bFP|ФП|f[il1]skal\s*(?:imzo|be[il1I]g[il1I]))\s*[:№]?\s*(\d{10,14})", text, re.I)
+    sign = re.search(r"(?:\bFB|\bFP|ФП|" + SIGN_WORD + r")\s*[:№]?\s*(\d{10,14})", text, re.I)
+    sign = sign[1] if sign else _drifted_sign(rows)
     if not (module or sign):
         return None
-    return FiscalInfo(fiscal_module=module[1] if module else None, fiscal_sign=sign[1] if sign else None)
+    return FiscalInfo(fiscal_module=module[1] if module else None, fiscal_sign=sign)
+
+
+def _drifted_sign(rows: list[Row]) -> str | None:
+    """A 'Fiskal imzo' label with nothing after it: its value drifted to a later cell of the row
+    ('Fiskal imzo | FM ID | <sign>') or to the row above or below (two-column blocks). Only one
+    12-digit candidate there, never on an RRN row."""
+    for i, row in enumerate(rows):
+        c = next((c for c, cell in enumerate(row.cells) if re.search(SIGN_WORD, cell.text, re.I)), None)
+        if c is None:
+            continue
+        m = SIGN_12.search(" ".join(x.text for x in row.cells[c:]))
+        if m:
+            return m[0]
+        near = {m[0] for j in (i - 1, i + 1) if 0 <= j < len(rows) and not _has(rows[j].text, ("rrn",))
+                for m in SIGN_12.finditer(rows[j].text)}
+        if len(near) == 1:
+            return near.pop()
+    return None
 
 
 # Legal-entity forms. A SUFFIX ends the legal name, so the text after it (registration number,
