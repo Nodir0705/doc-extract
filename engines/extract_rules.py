@@ -461,10 +461,47 @@ def _fuzzy_noise(text: str) -> bool:
     return any(substring_distance(w, t) <= len(w) // 3 for w in FUZZY_NOISE)
 
 
+def _is_name_text(text: str) -> bool:
+    letters = sum(ch.isalpha() for ch in text)
+    return letters >= 2 and not _has(text, NOISE_WORDS + HEADER_WORDS + TOTAL_WORDS) \
+        and not QTY_PRICE.search(text) and not _fuzzy_noise(text)
+
+
 def _is_name_row(row: Row) -> bool:
-    letters = sum(ch.isalpha() for ch in row.text)
-    return letters >= 2 and not _has(row.text, NOISE_WORDS + HEADER_WORDS + TOTAL_WORDS) \
-        and not QTY_PRICE.search(row.text) and not _fuzzy_noise(row.text)
+    return _is_name_text(row.text)
+
+
+# Compact rows "[qty] name [unit | @unit] | total": "1 REAL GANACHE | 16,500", "2 | Serbu 1 | 40.000",
+# "1 S-Ovaltine | 20,000 | 20,000", "Tea @28,000 | 56,000".
+QTY_CELL = re.compile(r"^\s*(\d{1,3})\s*[xX×*]?\s*$")
+LEAD_QTY = re.compile(r"^\s*(\d{1,3})\s*[xX×*]?\s+(?=[^\W\d_])")     # whitespace required: "7up" stays a name
+AT_UNIT = re.compile(r"\s*@\s*(" + _NUMBER.pattern + r")\s*$")
+
+
+def _compact_parts(cells: list[str], line_total: Decimal) -> tuple[str, Decimal | None, Decimal | None] | None:
+    """(name, qty, unit price) of a compact row's cells left of its line total, or None if the
+    numbers left in it are money (a summary or a misread row, not an item)."""
+    cells = [c.strip() for c in cells if c.strip()]
+    qty = unit = None
+    if cells and QTY_CELL.match(cells[0]):
+        qty, cells = Decimal(QTY_CELL.match(cells[0])[1]), cells[1:]
+    if len(cells) > 1 and QTY_CELL.match(cells[-1]):                  # "Milk Shake Coklat | 1 | 16.000"
+        qty, cells = qty or Decimal(QTY_CELL.match(cells[-1])[1]), cells[:-1]
+    elif len(cells) > 1 and _NUMBER.fullmatch(cells[-1]):             # "S-Ovaltine | 20,000 | 20,000"
+        unit, cells = parse_amount(cells[-1]), cells[:-1]
+    name = " ".join(cells)
+    if m := AT_UNIT.search(name):
+        unit, name = unit or parse_amount(m[1]), name[:m.start()]
+    if qty is None and (m := LEAD_QTY.match(name)):
+        qty, name = Decimal(m[1]), name[m.end():]
+    if name.rstrip().endswith(":"):                                  # labels: "PB1: | 1,818", "Subtotal: | 18,181"
+        return None
+    if any(v >= 1000 for v in amounts_in(name)) or re.search(r"\d[ ,.'’]\d{3}(?!\d)", name):
+        return None                                                  # money left in the name
+    if unit is not None and unit != line_total and \
+            (qty is None or abs(qty * unit - line_total) > max(1, line_total / 100)):
+        return None
+    return name, qty, unit
 
 
 def _find_name(rows: list[Row], i: int, used: set, window: int = 4) -> str:
@@ -521,19 +558,40 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 items.append(LineItem(name=name or "?", quantity=qty, unit_price=price, total_price=line_total))
             used.add(i)
             break
-    # compact style "Sut 1L ........ 13 500" (no quantity line)
+    # compact style "Sut 1L ........ 13 500" (no quantity line). An item can't cost more than the
+    # receipt; the ceiling also takes the tendered amount and every total-row amount, so a
+    # misread total ("TOTAL | 60.00") does not veto the real items.
+    paid = _paid(rows)
+    ceiling = max([total or Decimal(0), paid["cash"] + paid["card"]] +
+                  [v for r in rows if any(_has(c.text, TOTAL_WORDS) for c in r.cells) for v in amounts_in(r.text)])
     for i, row in enumerate(rows[:total_row]):
-        if i in used or len(row.cells) < 2 or not _is_name_row(Row(cells=row.cells[:-1])):
+        if i in used or len(row.cells) < 2:
             continue
         if row.cells[-1].text.strip().startswith("+"):          # "+8800.00": combo surcharge, not an item
             continue
         vals = amounts_in(row.cells[-1].text)
-        if total and vals and vals[0] > total:                  # an item can't cost more than the total
+        if len(vals) != 1 or vals[0] <= 0 or (ceiling and vals[0] > ceiling):
             continue
-        if len(vals) == 1 and vals[0] > 0 and not amounts_in(" ".join(c.text for c in row.cells[:-1])):
-            items.append(LineItem(name=_clean_name(" ".join(c.text for c in row.cells[:-1])),
-                                  total_price=vals[0]))
+        parts = _compact_parts([c.text for c in row.cells[:-1]], vals[0])
+        if parts is None or not _is_name_text(parts[0]):
+            continue
+        name, qty, unit = parts
+        items.append(LineItem(name=_clean_name(name), quantity=qty, unit_price=unit, total_price=vals[0]))
     return items
+
+
+# The item region ends at the first total or subtotal CELL after the first item line (so a card
+# slip printed above the items cannot end it, and "PB1 | 1,500" below a Subtotal is no item).
+ITEM_END_WORDS = TOTAL_WORDS + ("subtotal", "sub total", "sub-total", "net total", "tolov uchun")
+
+
+def _item_end(rows: list[Row]) -> int:
+    def item_line(text: str) -> bool:
+        return "**" not in text and bool(PRICE_QTY_TOTAL.search(text) or QTY_PRICE.search(text))
+    first = next((i for i, r in enumerate(rows) if any(item_line(c.text) for c in r.cells)), 0)
+    return next((i for i in range(first, len(rows))
+                 if any(_has(c.text, ITEM_END_WORDS) and not _has(c.text, NOT_TOTAL) for c in rows[i].cells)),
+                len(rows))
 
 # ------------------------------------------------------------------ main
 
@@ -552,7 +610,7 @@ def extract(lines, currency: Currency | None = None) -> Receipt:
         receipt_number=_receipt_number(rows),
         date=date,
         time=time_,
-        items=_items(rows, total_row, total),
+        items=_items(rows, _item_end(rows), total),
         tax=_vat(rows, total_row),
         total=total if total is not None else Decimal(0),   # schema requires a total; 0 = "not found"
         currency=currency,

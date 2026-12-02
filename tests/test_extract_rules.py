@@ -206,3 +206,25 @@ def test_brand_after_document_title():
     r = receipt("CHEK-INVOYS, KFC Файз", "Telefon9988 129-7000, ISGA AKLF QILAI!", "NAVBATDAGI BUYURTMA")
     assert r.merchant_brand == "KFC Файз"
     assert receipt("TAX INVOICE", "DOMINO'S PIZZA", "GST REF NO : 001234567890").merchant_brand == "DOMINO'S PIZZA"
+
+
+def _items_of(r):
+    return [(i.name, i.total_price) for i in r.items]
+
+
+def test_compact_rows_with_quantity_and_unit_price():
+    r = receipt("1 REAL GANACHE | 16,500", "EGG TART | 13,000", "PIZZA TOAST | 16,000", "TOTAL | 45,500",
+                "CASH | 50,000", "CHANGE | 4,500")
+    assert _items_of(r) == [("REAL GANACHE", 16500), ("EGG TART", 13000), ("PIZZA TOAST", 16000)]
+    r = receipt("2 | Serbu 1 | 40.000", "2 | Choco Peanut Bread | 20.000", "TOTAL | 60.00", "CASH | 60.000",
+                "CHANGED | 0")
+    assert _items_of(r) == [("Serbu 1", 40000), ("Choco Peanut Bread", 20000)]
+
+
+def test_labels_and_rows_below_subtotal_are_not_items():
+    r = receipt("1 S-Ovaltine | 20,000 | 20,000", "50%", "PB1: | 1,818", "Subtotal: | 18,181", "Total: | 20,000",
+                "Cash: | 100,000", "CHANGE: | 80,000", "10% Tax Included")
+    assert _items_of(r) == [("S-Ovaltine", 20000)]
+    r = receipt("BOPNGA", "1 MINERAL 600 ML | 7,727", "1 BULGOGI RICE R | 33,636", "Subtotal | 41,364",
+                "Tax | 4,136", "Total | 45,500", "CASH | 50,000", "Cash CHANGE | -4,500")
+    assert _items_of(r) == [("MINERAL 600 ML", 7727), ("BULGOGI RICE R", 33636)]
