@@ -233,9 +233,11 @@ masked card numbers are never amounts.
 
 ## Round 2 (dev only, sealed tests not measured)
 
-Started right after the round-1 sealed measurement, same protocol. The sealed tests were
-**not** measured for round 2: the gains are small and the decision to spend the sealed sets
-again is left open. Dev, round-1 end → now (receipts):
+Started right after the round-1 sealed measurement, same protocol. The rules of round 2 were
+**not** measured on the sealed tests, with one exception: by a scoring bug, the first sealed
+scores of "PaddleOCR-VL + rules" ran the PaddleOCR-VL text through the round-2 rules (aggregates
+only; corrected below; no rule changed afterwards). The decision to spend the sealed sets on
+round 2 is left open. Dev, round-1 end → now (receipts):
 
 | Change | Dev effect |
 |---|---|
@@ -270,7 +272,7 @@ a separate venv (torch is not a project dependency): `engines/vlm.py`, `eval/run
   is a common training set, so their SROIE/CORD scores may be inflated. The Uzbek receipts
   were published in November 2026, after both models (2026-05-28, 2026-09-30).
 
-Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
+Settings were chosen on **Uzbek dev only**; no setting was chosen from a sealed score:
 
 | Setting | Finding on dev | Decision |
 |---|---|---|
@@ -282,9 +284,10 @@ Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
 | Token cap 2048 | 7/72 Xiaomi outputs unparseable (the item list ran into the cap before the total), 13/72 PaddleOCR-VL cut off | cap 4096, item list last in the schema (**v4**), cut-off JSON parsed |
 | PaddleOCR-VL greedy loops | 13/72 photos loop ("n1n1n1…", one line 683 times) | `no_repeat_ngram_size=30` for spotting |
 
-**Uzbek dev (72 photos)**, final settings. Not a clean test for anyone: the rules were written
-on these photos and the Xiaomi prompt/resolution were chosen on them. p = exact McNemar on
-the paired receipts (indicative only: 72 photos of 51 receipts are not independent).
+**Uzbek dev (72 photos)**, final settings, current rules (round 1 + round 2). Not a clean test
+for anyone: the rules were written on these photos and the Xiaomi prompt/resolution were
+chosen on them. p = exact McNemar on the paired receipts (indicative only: 72 photos of 51
+receipts are not independent).
 
 | Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | p | PaddleOCR-VL + rules | p | rules + Xiaomi where rules found nothing |
 |---|---|---|---|---|---|---|
@@ -301,8 +304,9 @@ the paired receipts (indicative only: 72 photos of 51 receipts are not independe
 The PaddleOCR-VL column is not a pure OCR comparison: the rules were written around PP-OCR's
 cells (how it splits a row into boxes), and another reader splits rows differently.
 
-Before the resolution and token-cap fixes the same model scored 86-89% on total and 3% on
-tax ID: most of the first gap was preprocessing, not the model. Xiaomi-OCR-0 reads totals,
+With the first prompt at 1 MP and a 2048-token cap the same model scored 86-89% on total and
+3% on tax ID. The prompt (label names in the keys) fixed most of the tax ID; resolution and
+the token cap fixed the dates and totals. Xiaomi-OCR-0 reads totals,
 dates, tax IDs and shop names as well as the tuned rules, but it does not know the Uzbek
 fiscal conventions (it returns the shop's counter or the 14-digit PINFL as the receipt
 number, and confuses the fiscal module ID with the fiscal sign). It also tends to copy the
@@ -313,18 +317,22 @@ Speed on the shared PC: PP-OCR 4-6 s per photo on 2 CPU threads (1.2 s on an M2 
 cores); Xiaomi-OCR-0 about 9 s and PaddleOCR-VL about 18 s per photo on a shared RTX 4070 Ti
 SUPER, without the optimized `causal_conv1d` / `flash-linear-attention` kernels.
 
-**Sealed sets**, measured once with the settings above; the rules are the frozen round-1
-commit `3814e80` (the numbers of the round-1 sealed measurement). SROIE and CORD may be in
-the VLMs' training data; uzbek-fresh is only 5 receipts.
+**Sealed sets**, final settings, frozen round-1 rules (commit `3814e80`) in every column that
+uses rules. SROIE and CORD may be in the VLMs' training data; uzbek-fresh is only 5 receipts.
+p = exact McNemar, indicative only (SROIE repeats some receipts). Honest bookkeeping:
+uzbek-fresh was also scored for intermediate VLM settings, the CORD-test outputs of an
+intermediate prompt were counted for truncation, and the evidence hybrid was written after the
+sealed numbers of Xiaomi alone and of the fallback had been seen; only its two settings were
+chosen on dev.
 
 | Set | Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | PaddleOCR-VL + rules | rules + Xiaomi fallback | rules + Xiaomi by evidence |
 |---|---|---|---|---|---|---|
-| CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% | 91.6% |
+| CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 88.4% (p=0.057) | 83.2% | 91.6% |
 | | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** | **82.9%** |
-| | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% | 80.5% |
-| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | 83.4% (p=0.017) | 81.3% | 84.6% |
+| | Items F1 | 67.2% | **84.8%** | 74.1% | 74.7% | 80.5% |
+| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | 83.2% (p=0.027) | 81.3% | 84.6% |
 | | Date | 95.8% | **98.8%** (p=0.004) | 97.2% (p=0.26) | 97.9% | 97.9% |
-| | Shop name | 74.1% | 79.2% (p=0.09) | 76.9% (p=0.023) | 74.1% | 74.1% |
+| | Shop name | 74.1% | 79.2% (p=0.09) | 76.2% (p=0.078) | 74.1% | 74.1% |
 | uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 | 5/5, 5/5 |
 | | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** | 3/4, **4/4** |
 | | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 | 4/5, 5/5 |
@@ -349,11 +357,12 @@ validation, SROIE dev: totals 100 / 98.0 / 97.5% vs rules 97.2 / 96.9 / 94.3% an
 - **The hybrid's "ties keep the rules" was right on Uzbek and SROIE dev but cost it on the
   sealed English sets** (84.6% vs the VLM's 90.7% on SROIE). Which policy is right for Uzbek
   can only be settled on fresh Uzbek receipts.
-- **A better reader helps the same rules on SROIE/CORD** (PaddleOCR-VL + rules: +3 and +9.5
-  points on total) **but not on Uzbek**, where the rules depend on PP-OCR's cells.
-- **Preprocessing mattered more than the model at first:** input resolution, the token cap,
-  the order of the JSON keys and decoding loops moved Xiaomi's Uzbek dev total from 86% to
-  97% and its tax ID from 3% to 83%.
+- **A better reader helps the same rules on SROIE/CORD** (PaddleOCR-VL + the same round-1
+  rules: +2.6 and +8.4 points on total) **but not on Uzbek**, where the rules depend on
+  PP-OCR's cells.
+- **Setup mattered as much as the model:** input resolution, the token cap and the order of
+  the JSON keys moved Xiaomi's Uzbek dev total from 86% to 97%; putting the label names in the
+  schema keys moved its tax ID from 3% to 83%.
 
 (The anti-loop regeneration changed no uzbek-fresh output.)
 

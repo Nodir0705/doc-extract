@@ -60,11 +60,14 @@ def gen(args) -> None:
                       f"  failed {failed}", flush=True)
 
 
-def to_receipt(task: str, raw: str):
-    from engines.extract_rules import extract
+def to_receipt(task: str, raw: str, extract=None):
+    """Receipt from raw VLM output. Text tasks go through the rules: pass the SAME extract() the
+    rules column uses (the frozen one for sealed sets), never silently the current rules."""
     from engines.vlm import kie_to_receipt, spotting_to_lines, text_to_lines
     if task.startswith("kie"):
         return kie_to_receipt(raw)
+    if extract is None:
+        from engines.extract_rules import extract
     return extract(spotting_to_lines(raw) if task == "spotting" else text_to_lines(raw))
 
 
@@ -110,7 +113,7 @@ def score(args) -> None:
                 continue
             d = json.loads(path.read_text(encoding="utf-8"))
             latency.append(d["latency_ms"])
-            pred = to_receipt(args.task, d["raw"])
+            pred = to_receipt(args.task, d["raw"], extract)
             rules = extract(ocr.lines)
             sr, sv, sh = compare(rules, gold), compare(pred, gold), compare(fill_missing(rules, pred), gold)
             # the combined system is scored on a sealed set only on request (--combine), once its
