@@ -80,7 +80,7 @@ TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", 
 VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
 NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "qaytim", "сдача", "change")
 HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "чек", "receipt",
-                "manzil", "адрес", "tel", "тел", "kassir", "кассир", "tax id")
+                "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
 NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
                            "terminal", "karta", "naqd", "naqdsiz", "uzcard", "humo", "visa", "savdo", "bank",
                            "card", "qaytim", "chegirma", "smena", "kassa", "operatsiya", "javob", "versiyasi",
@@ -374,13 +374,29 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
     If no legal row exists, the brand stands in for the legal name (synthetic receipts print one name)."""
     legal = _legal(rows)
     brand = None
-    for row in rows[:4]:
-        letters = sum(ch.isalpha() for ch in row.text)
-        if letters >= 2 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS) \
-                and not any(_legal_name(c.text) for c in row.cells):
-            brand = row.text.strip()
-            break
+    for row in rows[:8]:
+        t = _strip_title(row.text)
+        if sum(ch.isalpha() for ch in t) < 2 or _has(t, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS) \
+                or any(_legal_name(c.text) for c in row.cells):
+            continue
+        if not any(ch.isupper() for ch in t):              # photo background: "show as icons", "esc"
+            continue
+        if sum(ch.isdigit() for ch in t) >= 5 or re.search(r"\d[.,]\d{2}(?!\d)", t):   # IDs, amounts
+            continue
+        brand = t
+        break
     return legal or brand or "", brand
+
+
+# Document titles printed before (or instead of) the shop name: "CHEK-INVOYS, KFC Файз".
+TITLE = re.compile(r"^\s*(?:chek[\s-]*invoys|xarid\s+cheki|kassa\s+cheki|savdo\s+cheki|(?:simplified\s+)?tax\s+invoice|"
+                   r"invoice|receipt|cash\s+bill|товарный\s+чек|кассовый\s+чек)\s*(?:[,:;|-]\s*|$)", re.I)
+
+
+def _strip_title(text: str) -> str:
+    m = TITLE.match(text)
+    return (text[m.end():] if m else text).strip()
+
 
 
 def _paid(rows: list[Row]) -> dict[str, Decimal]:

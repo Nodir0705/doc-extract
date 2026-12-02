@@ -195,3 +195,14 @@ def test_legal_name_after_owned_by_cue():
 def test_item_line_starting_with_s_b_is_not_a_legal_name():
     r = receipt("MR. D.I.Y.", "S/B HEAVY DUTY SCOURPAD 5S 8315 | 3.90", "Total | 3.90")
     assert r.merchant_name == "MR. D.I.Y."
+
+
+def test_brand_skips_photo_background_rows():
+    r = receipt("esc", "show | as icons", "switch to previous | application | qu", "ERA", "Tinda",
+                "Manzil | Fargona", "POS versiyasi | Era POS v1 9 1")
+    assert r.merchant_brand == "ERA"
+
+def test_brand_after_document_title():
+    r = receipt("CHEK-INVOYS, KFC Файз", "Telefon9988 129-7000, ISGA AKLF QILAI!", "NAVBATDAGI BUYURTMA")
+    assert r.merchant_brand == "KFC Файз"
+    assert receipt("TAX INVOICE", "DOMINO'S PIZZA", "GST REF NO : 001234567890").merchant_brand == "DOMINO'S PIZZA"
