@@ -345,3 +345,12 @@ def test_compact_items_need_a_clean_money_cell():
     assert [(i.name, i.total_price) for i in r.items] == [("Keks pishiriq", Decimal("32000"))]
     r = receipt("anzil | Farg ona shahar, 64.", "Barkaol MFY Yangi asr | ko'chas1 130-uy", "Jami | 5 000.00")
     assert r.items == []
+
+
+def test_two_line_items_name_above_numbers():
+    r = receipt("ELEPHANT READ BEAN", "12,000 | 12,000", "chapsal twister donnut", "10,000 | 10,000",
+                "2 | TOTAL | 22,000", "CASH | 22,000", "CHANGE | 0")
+    assert [(i.name, i.total_price) for i in r.items] == [("ELEPHANT READ BEAN", 12000), ("chapsal twister donnut", 10000)]
+    r = receipt("Arem Arem", "2 | 12.000 | 24.000", "Pepenero Pastel", "2 | 15.000 | 30.000", "Subtotal | Rp 54.000",
+                "Tax (10.0%) | Rp 5.400", "Total | Rp 59.400", "Cash | Rp 100.000", "Change | Rp 40.600")
+    assert [(i.name, i.total_price, i.quantity) for i in r.items] == [("Arem Arem", 24000, 2), ("Pepenero Pastel", 30000, 2)]

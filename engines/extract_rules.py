@@ -756,12 +756,31 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 items.append(LineItem(name=name or "?", quantity=qty, unit_price=price, total_price=line_total))
             used.add(i)
             break
-    # compact style "Sut 1L ........ 13 500" (no quantity line). An item can't cost more than the
-    # receipt; the ceiling also takes the tendered amount and every total-row amount, so a
-    # misread total ("TOTAL | 60.00") does not veto the real items.
     paid = _paid(rows)
     ceiling = max([total or Decimal(0), paid["cash"] + paid["card"]] +
                   [v for r in rows if any(_has(c.text, TOTAL_WORDS) for c in r.cells) for v in amounts_in(r.text)])
+    # two-line items: a one-cell name row, then a numbers-only row "[qty] [unit] total"
+    printed = Counter(v for r in rows for v in set(amounts_in(r.text)))
+    for i in range(1, total_row):
+        if i in used or i - 1 in used:
+            continue
+        t = CURRENCY.sub(" ", rows[i].text)
+        vals = amounts_in(t)
+        if not _NUM_ROW.match(t) or _DATE_LIKE.search(t) or not vals or vals[-1] <= 0:
+            continue
+        above = rows[i - 1]
+        if len(above.cells) > 1 or not _is_name_row(above) or above.text.rstrip().endswith(":"):
+            continue
+        qty, unit = (vals[0], vals[-2]) if len(vals) >= 3 else (None, vals[0] if len(vals) == 2 else None)
+        if unit is not None and abs((qty or 1) * unit - vals[-1]) > max(1, vals[-1] / 100):
+            continue                                       # "2 | 12.000 | 24.000" must multiply out
+        if ceiling and vals[-1] > ceiling and printed[vals[-1]] < 2:
+            continue
+        items.append(LineItem(name=_clean_name(above.text), quantity=qty, unit_price=unit, total_price=vals[-1]))
+        used |= {i - 1, i}
+    # compact style "Sut 1L ........ 13 500" (no quantity line). An item can't cost more than the
+    # receipt; the ceiling also takes the tendered amount and every total-row amount, so a
+    # misread total ("TOTAL | 60.00") does not veto the real items.
     for i, row in enumerate(rows[:total_row]):
         if i in used or len(row.cells) < 2:
             continue
@@ -786,6 +805,8 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
     return items
 
 
+_NUM_ROW = re.compile(r"^[\d\s.,'’@xX×*=-]+$")
+_DATE_LIKE = re.compile(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}:\d{2}")
 CURRENCY = re.compile(r"(?i)(?<![^\W\d_])(?:rp|rm|idr|uzs|usd|so['’`]?m|s0['’`]?m|сум|руб)(?![^\W\d_])\.?|[$€£=]")
 
 
