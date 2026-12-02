@@ -42,7 +42,7 @@ def _ppocr():
 
 def gen(args) -> None:
     from engines.vlm import MODELS
-    model = MODELS[args.model](vram_fraction=args.vram_gb / 16)
+    model = MODELS[args.model](vram_fraction=args.vram_gb / 16, max_pixels=int(args.max_mp * 1e6))
     engine = _ppocr()
     for s in args.sets:
         todo = list(images(s))
@@ -63,7 +63,7 @@ def gen(args) -> None:
 def to_receipt(task: str, raw: str):
     from engines.extract_rules import extract
     from engines.vlm import kie_to_receipt, spotting_to_lines, text_to_lines
-    if task == "kie":
+    if task.startswith("kie"):
         return kie_to_receipt(raw)
     return extract(spotting_to_lines(raw) if task == "spotting" else text_to_lines(raw))
 
@@ -77,44 +77,63 @@ def score(args) -> None:
     for s in args.sets:
         sums = {"rules": defaultdict(float), "vlm": defaultdict(float)}
         counts, missing, latency, per = defaultdict(int), 0, [], []
+        only = {"rules": defaultdict(int), "vlm": defaultdict(int)}      # paired: right for one engine only
         for image, gold, rid in images(s):
             ocr = cached_read(engine, image)
-            path = cache_path(cls.name, cls.model_id, args.task, image, ocr.rotation)
+            path = cache_path(cls.name, cls.model_id, args.task, image, ocr.rotation, int(args.max_mp * 1e6))
             if not path.exists():
                 missing += 1
                 continue
             d = json.loads(path.read_text(encoding="utf-8"))
             latency.append(d["latency_ms"])
             pred = to_receipt(args.task, d["raw"])
-            for who, p in (("rules", extract(ocr.lines)), ("vlm", pred)):
-                for f, v in compare(p, gold).items():
-                    sums[who][f] += v
-                    if who == "vlm":
-                        counts[f] += 1
+            sr, sv = compare(extract(ocr.lines), gold), compare(pred, gold)
+            for f in sv:
+                sums["rules"][f] += sr[f]
+                sums["vlm"][f] += sv[f]
+                counts[f] += 1
+                if f != "items_f1" and sr[f] != sv[f]:
+                    only["rules" if sr[f] > sv[f] else "vlm"][f] += 1
             if s not in SEALED:
                 per.append({"image": str(image), "receipt_id": rid, "vlm": pred.model_dump(mode="json"),
                             "gold": gold.model_dump(mode="json")})
         done = len(latency)
         print(f"[{s}] {cls.name} {args.task}: {done} scored, {missing} not generated yet, "
               f"{sum(latency) / max(1, done) / 1000:.1f} s/receipt")
-        print(f"    {'field':<15} {'rules (same images)':>22} {'VLM':>18}")
+        print(f"    {'field':<15} {'rules (same images)':>22} {'VLM':>18}   only-rules only-VLM  McNemar p")
         for f in FIELDS:
             if counts[f]:
                 r, v, n = sums["rules"][f], sums["vlm"][f], counts[f]
-                print(f"    {f:<15} {r:7.1f} / {n:<4}= {r / n:6.1%}  {v:7.1f} / {n:<4}= {v / n:6.1%}")
+                line = f"    {f:<15} {r:7.1f} / {n:<4}= {r / n:6.1%}  {v:7.1f} / {n:<4}= {v / n:6.1%}"
+                if f != "items_f1":
+                    b, c = only["rules"][f], only["vlm"][f]
+                    line += f"   {b:10d} {c:8d}  {mcnemar(b, c):9.3f}"
+                print(line)
         if per and args.dump:
             out = Path(f"results/vlm_{cls.name}_{args.task}_{s}.json")
             out.write_text(json.dumps(per, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
             print(f"    per-receipt (dev only): {out}")
 
 
+def mcnemar(b: int, c: int) -> float:
+    """Exact two-sided McNemar test on the discordant pairs (b: only rules right, c: only VLM
+    right). Small p = the two engines really differ on this field, not just by chance."""
+    from math import comb
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["gen", "score"])
     p.add_argument("--model", choices=["xiaomi", "paddle"], required=True)
-    p.add_argument("--task", choices=["kie", "text", "spotting", "ocr"], required=True)
+    p.add_argument("--task", choices=["kie", "kie2", "kie3", "text", "spotting", "ocr"], required=True)
     p.add_argument("--sets", nargs="+", choices=list(SETS), required=True)
     p.add_argument("--vram-gb", type=float, default=3.0, help="cap for the PyTorch allocator (GPU is shared)")
+    p.add_argument("--max-mp", type=float, default=1.00352, help="downscale photos to this many megapixels")
     p.add_argument("--dump", action="store_true", help="score: save per-receipt predictions (dev sets only)")
     args = p.parse_args()
     gen(args) if args.mode == "gen" else score(args)

@@ -35,9 +35,44 @@ KIE_SCHEMA = {
 KIE_PROMPT = ("Extract key information in the image\n\nPlease output the key information in JSON format "
               "according to the following schema:\n" + json.dumps(KIE_SCHEMA, indent=4))
 TEXT_PROMPT = "Extract the text in the image."
+# v2: the same fields, each with a short hint naming the labels printed on UZ / RU / EN receipts,
+# and "as printed" for numbers and dates (v1 normalised dates and swapped day and month).
+KIE2_SCHEMA = {
+    "seller_name": "shop or company name printed at the top",
+    "seller_tax_id": "seller tax number: STIR, INN, JSHSHR, TIN or GST ID",
+    "receipt_number": "receipt number: Chek raqami, Check No, Чек №",
+    "date": "date as printed",
+    "time": "time as printed",
+    "items": [{"name": "", "quantity": "", "price": "", "total": ""}],
+    "total_amount": "total amount to pay",
+    "total_tax": "VAT amount: QQS, НДС, VAT, GST or Tax",
+    "payment_method": "cash or card",
+    "fiscal_sign": "fiscal sign: Fiskal belgi, FP, ФП",
+}
+# v3: hints in the KEYS (the model copies hints placed in values back as answers), empty values as on
+# the model card; payment asked as the two amounts printed (cash, card) instead of a method word.
+KIE3_SCHEMA = {
+    "seller_name": "",
+    "seller_tax_id (STIR / INN / JSHSHR / GST ID)": "",
+    "receipt_number (Chek raqami / Check No / Чек №)": "",
+    "date": "",
+    "time": "",
+    "items": [{"name": "", "quantity": "", "price": "", "total": ""}],
+    "total_amount": "",
+    "vat_amount (QQS / НДС / VAT / GST / Tax)": "",
+    "paid_cash (Naqd / Наличные / Cash)": "",
+    "paid_card (Naqdsiz / Karta / Card)": "",
+    "fiscal_sign (Fiskal belgi / ФП)": "",
+}
+KIE3_PROMPT = ("Extract key information in the image\n\nPlease output the key information in JSON format "
+               "according to the following schema. Copy numbers and dates exactly as printed; leave a field "
+               "empty if it is not printed:\n" + json.dumps(KIE3_SCHEMA, indent=4, ensure_ascii=False))
+KIE2_PROMPT = ("Extract key information in the image\n\nPlease output the key information in JSON format "
+               "according to the following schema. Copy numbers and dates exactly as printed; leave a field "
+               "empty if it is not printed:\n" + json.dumps(KIE2_SCHEMA, indent=4, ensure_ascii=False))
 
 
-def _load_image(path: Path, rotation: int = 0):
+def _load_image(path: Path, rotation: int = 0, max_pixels: int = MAX_PIXELS):
     """Photo as the VLM sees it: EXIF orientation applied (like cv2.imread), turned clockwise by
     `rotation` (the page orientation PP-OCR's orient step chose, so every engine reads the same
     upright page), and downscaled to about MAX_PIXELS."""
@@ -48,7 +83,7 @@ def _load_image(path: Path, rotation: int = 0):
         arr = cv2.rotate(arr, cv2.ROTATE_90_CLOCKWISE)
     img = Image.fromarray(cv2.cvtColor(arr, cv2.COLOR_BGR2RGB))
     w, h = img.size
-    scale = (MAX_PIXELS / (w * h)) ** 0.5
+    scale = (max_pixels / (w * h)) ** 0.5
     if scale < 1:                                                      # the processors would shrink it anyway
         img = img.resize((max(28, int(w * scale)), max(28, int(h * scale))))
     return img
@@ -58,7 +93,8 @@ class _HF:
     model_id = ""
     name = ""
 
-    def __init__(self, device: str = "cuda", vram_fraction: float | None = None):
+    def __init__(self, device: str = "cuda", vram_fraction: float | None = None, max_pixels: int = MAX_PIXELS):
+        self.max_pixels = max_pixels
         import torch
         from transformers import AutoModelForImageTextToText, AutoProcessor
         if vram_fraction and device == "cuda":
@@ -80,21 +116,22 @@ class _HF:
         return self.processor.decode(out[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True)
 
     def run(self, task: str, image: Path, rotation: int = 0) -> dict:
-        path = cache_path(self.name, self.model_id, task, image, rotation)
+        path = cache_path(self.name, self.model_id, task, image, rotation, self.max_pixels)
         if path.exists():
             return json.loads(path.read_text(encoding="utf-8"))
         t0 = time.perf_counter()
-        raw = self.tasks[task](self, _load_image(Path(image), rotation))
+        raw = self.tasks[task](self, _load_image(Path(image), rotation, self.max_pixels))
         d = {"raw": raw, "latency_ms": (time.perf_counter() - t0) * 1000}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         return d
 
 
-def cache_path(name: str, model_id: str, task: str, image: Path, rotation: int = 0) -> Path:
-    """Raw model output on disk, keyed by model + task + rotation + image, like engines/cache.py."""
+def cache_path(name: str, model_id: str, task: str, image: Path, rotation: int = 0,
+               max_pixels: int = MAX_PIXELS) -> Path:
+    """Raw model output on disk, keyed by model + task + rotation + resolution + image."""
     st = Path(image).stat()
-    key = hashlib.sha1(f"{model_id}|{task}|rot{rotation}|{MAX_PIXELS}|{Path(image).resolve()}|{st.st_size}|"
+    key = hashlib.sha1(f"{model_id}|{task}|rot{rotation}|{max_pixels}|{Path(image).resolve()}|{st.st_size}|"
                        f"{st.st_mtime_ns}".encode()).hexdigest()
     return CACHE_DIR / name / f"{key}.json"
 
@@ -102,14 +139,16 @@ def cache_path(name: str, model_id: str, task: str, image: Path, rotation: int =
 def _spotting(m: "_HF", img) -> str:
     ip = m.processor.image_processor                 # transformers 5.17: min pixels live in .size
     size = {"shortest_edge": getattr(ip, "min_pixels", None) or (ip.size or {}).get("shortest_edge"),
-            "longest_edge": 2048 * 28 * 28}
+            "longest_edge": max(m.max_pixels, 2048 * 28 * 28)}
     return m.generate(img, "Spotting:", images_kwargs={"size": size})
 
 
 class XiaomiOCR(_HF):
     model_id = "xiaomi-research/Xiaomi-OCR-0"
     name = "xiaomi-ocr-0"
-    tasks = {"kie": lambda m, img: m.generate(img, KIE_PROMPT), "text": lambda m, img: m.generate(img, TEXT_PROMPT)}
+    tasks = {"kie": lambda m, img: m.generate(img, KIE_PROMPT), "kie2": lambda m, img: m.generate(img, KIE2_PROMPT),
+             "kie3": lambda m, img: m.generate(img, KIE3_PROMPT),
+             "text": lambda m, img: m.generate(img, TEXT_PROMPT)}
 
 
 class PaddleOCRVL(_HF):
@@ -150,7 +189,12 @@ def _json_block(raw: str) -> dict:
 def kie_to_receipt(raw: str) -> Receipt:
     """Model JSON -> Receipt. Unparseable values become None (total: 0 = 'not found', as for the rules)."""
     d = _json_block(raw)
-    s = lambda k: str(d.get(k) or "").strip()            # noqa: E731
+    hints = {v for v in KIE2_SCHEMA.values() if isinstance(v, str) and v}
+
+    def s(k: str) -> str:                       # value of the key that starts with k (v3 keys carry hints)
+        key = next((x for x in d if isinstance(x, str) and x.split(" (")[0] == k), k)
+        v = str(d.get(key) or "").strip()
+        return "" if v in hints else v
     items = []
     for it in d.get("items") or []:
         if not isinstance(it, dict):
@@ -159,7 +203,10 @@ def kie_to_receipt(raw: str) -> Receipt:
         if total is not None:
             items.append(LineItem(name=str(it.get("name") or "?"), quantity=parse_amount(str(it.get("quantity") or "")),
                                   unit_price=parse_amount(str(it.get("price") or "")), total_price=total))
-    tax = parse_amount(s("total_tax"))
+    tax = parse_amount(s("total_tax") or s("vat_amount"))
+    cash, card = parse_amount(s("paid_cash")) or 0, parse_amount(s("paid_card")) or 0
+    payment = (PaymentMethod.MIXED if cash and card else PaymentMethod.CARD if card else
+               PaymentMethod.CASH if cash else _payment(s("payment_method")))
     return Receipt(
         merchant_name=s("seller_name"),
         merchant_tax_id=digits_only(s("seller_tax_id")),
@@ -168,7 +215,7 @@ def kie_to_receipt(raw: str) -> Receipt:
         items=items,
         tax=tax,
         total=parse_amount(s("total_amount")) or 0,
-        payment_method=_payment(s("payment_method")),
+        payment_method=payment,
         fiscal=FiscalInfo(fiscal_sign=digits_only(s("fiscal_sign"))) if s("fiscal_sign") else None,
     )
 

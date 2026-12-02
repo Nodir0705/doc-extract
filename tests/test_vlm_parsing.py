@@ -29,3 +29,16 @@ def test_kie_json_to_receipt():
 
 def test_plain_text_lines_stack_as_rows():
     assert extract(text_to_lines("Suv 3 400.00\nJAMI 3 400.00\n")).total == Decimal("3400")
+
+
+def test_schema_hint_copied_back_is_not_a_value():
+    r = kie_to_receipt('{"seller_name": "KFC", "seller_tax_id": "seller tax number: STIR, INN, JSHSHR, TIN or GST ID", '
+                       '"total_amount": "29 000.00", "date": "date as printed"}')
+    assert r.merchant_tax_id is None and r.date is None and r.total == Decimal("29000")
+
+
+def test_v3_keys_with_hints_and_paid_amounts():
+    r = kie_to_receipt('{"seller_tax_id (STIR / INN / JSHSHR / GST ID)": "301234567", "total_amount": "100",'
+                       ' "paid_cash (Naqd / Наличные / Cash)": "0.00", "paid_card (Naqdsiz / Karta / Card)": "100.00",'
+                       ' "vat_amount (QQS / НДС / VAT / GST / Tax)": "10.71"}')
+    assert r.merchant_tax_id == "301234567" and r.payment_method.value == "card" and r.tax == Decimal("10.71")
