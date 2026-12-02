@@ -8,10 +8,19 @@ JAMI") need an upright page. Two cheap signals:
    the page is turned 90 degrees -> rotate it.
 2. Upside down? Box shape cannot tell 0 from 180 degrees, but the angle classifier can:
    ask it about the widest crops and take the majority vote.
+3. Check AFTER reading (looks_upside_down): the vote in 2 sometimes flips an upright page.
+   The per-crop classifier still reads every word, so the text looks fine, but the layout is
+   mirrored: amounts land LEFT of their labels ("40,500 | Total:"). Receipts print amounts to
+   the right of labels (Uzbek, Russian, English, Indonesian, Malaysian), so a page with many
+   "amount ... word" rows and few "word ... amount" rows is upside down. Counted on dev:
+   6 of 98 CORD-val pages were flipped by the vote, 5 of them wrongly; upright pages score
+   U <= 1 (one Uzbek "32 000.00 | UZS" row).
 """
 
 import cv2
 import numpy as np
+
+from engines.layout import Row
 
 N_VOTE_CROPS = 15
 
@@ -56,3 +65,27 @@ def upright(img: np.ndarray, ocr) -> tuple[np.ndarray, int]:
             img = cv2.rotate(img, cv2.ROTATE_180)
             rotation = (rotation + 180) % 360
     return img, rotation
+
+
+def _amount_like(t: str) -> bool:
+    return sum(c.isdigit() for c in t) >= 3 and sum(c.isalpha() for c in t) <= 2
+
+
+def _word_like(t: str) -> bool:
+    letters = sum(c.isalpha() for c in t)
+    return letters >= 3 and letters > sum(c.isdigit() for c in t)
+
+
+def row_balance(rows: list[Row]) -> tuple[int, int]:
+    """(U, R): rows that END in a word after an amount (mirrored) vs rows that END in an amount
+    after a word (upright). Language-free: digits and letters only."""
+    u = sum(len(r.cells) > 1 and _word_like(r.right) and any(_amount_like(c.text) for c in r.cells[:-1])
+            for r in rows)
+    r_ = sum(len(r.cells) > 1 and _amount_like(r.right) and any(_word_like(c.text) for c in r.cells[:-1])
+             for r in rows)
+    return u, r_
+
+
+def looks_upside_down(rows: list[Row]) -> bool:
+    u, r = row_balance(rows)
+    return u >= 2 and u > 2 * r

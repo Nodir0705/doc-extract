@@ -12,7 +12,8 @@ from pathlib import Path
 from engines.base import OCRLine, OCRResult
 
 CACHE_DIR = Path("results/ocr_cache")
-ENGINE_SOURCES = ["engines/ppocr.py", "engines/orient.py", "engines/postprocess.py", "engines/base.py"]
+ENGINE_SOURCES = ["engines/ppocr.py", "engines/orient.py", "engines/postprocess.py", "engines/base.py",
+                  "engines/layout.py"]          # layout: the engine checks orientation on grouped rows
 
 
 def _code_hash() -> str:

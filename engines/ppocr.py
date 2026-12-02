@@ -28,7 +28,8 @@ import numpy as np
 from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
 
 from engines.base import OCRLine, OCRResult
-from engines.orient import upright
+from engines.layout import group_rows
+from engines.orient import looks_upside_down, row_balance, upright
 from engines.postprocess import fix_mixed_script
 
 REC_CONFIGS = {
@@ -69,17 +70,33 @@ class PPOCREngine:
         rotation = 0
         if self.auto_orient:
             image, rotation = upright(image, self._ocr)
+        lines = self._read(image)
+        if self.auto_orient and looks_upside_down(group_rows(lines)):
+            # The page-level vote turned an upright page upside down (or missed one): read it
+            # again at 180 degrees and keep that pass only if its rows now look upright and the
+            # recognizer is not less sure of them.
+            again = self._read(cv2.rotate(image, cv2.ROTATE_180))
+            u2, r2 = row_balance(group_rows(again))
+            if r2 > u2 and _mean_score(again) >= _mean_score(lines) - 0.01:
+                lines, rotation = again, (rotation + 180) % 360
+        latency = (time.perf_counter() - t0) * 1000
+        return OCRResult(lines=lines, latency_ms=latency, rotation=rotation)
+
+    def _read(self, image: np.ndarray) -> list[OCRLine]:
         # Pass every switch explicitly: RapidOCR's call options are STICKY (a call with
         # use_rec=False changes the engine's settings for all later calls).
         out = self._ocr(image, use_det=True, use_cls=self.angle_cls, use_rec=True)
-        latency = (time.perf_counter() - t0) * 1000
         lines = []
         if out.boxes is not None:
             for box, text, score in zip(out.boxes, out.txts, out.scores):
                 if self.fix_script:
                     text = fix_mixed_script(text)
                 lines.append(OCRLine(text=text, poly=np.asarray(box).tolist(), score=float(score), model=self.rec))
-        return OCRResult(lines=lines, latency_ms=latency, rotation=rotation)
+        return lines
+
+
+def _mean_score(lines: list[OCRLine]) -> float:
+    return float(np.mean([l.score for l in lines])) if lines else 0.0
 
 
 if __name__ == "__main__":
