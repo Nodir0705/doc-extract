@@ -64,6 +64,12 @@ KIE3_SCHEMA = {
     "paid_card (Naqdsiz / Karta / Card)": "",
     "fiscal_sign (Fiskal belgi / ФП)": "",
 }
+# v4: v3 with the item list LAST. A long or looping item list used to hit the token cap before
+# total, VAT, payment and fiscal sign were written (7 of 72 Uzbek dev outputs could not be parsed).
+KIE4_SCHEMA = {k: v for k, v in KIE3_SCHEMA.items() if k != "items"} | {"items": KIE3_SCHEMA["items"]}
+KIE4_PROMPT = ("Extract key information in the image\n\nPlease output the key information in JSON format "
+               "according to the following schema. Copy numbers and dates exactly as printed; leave a field "
+               "empty if it is not printed:\n" + json.dumps(KIE4_SCHEMA, indent=4, ensure_ascii=False))
 KIE3_PROMPT = ("Extract key information in the image\n\nPlease output the key information in JSON format "
                "according to the following schema. Copy numbers and dates exactly as printed; leave a field "
                "empty if it is not printed:\n" + json.dumps(KIE3_SCHEMA, indent=4, ensure_ascii=False))
@@ -104,7 +110,7 @@ class _HF:
         self.processor = AutoProcessor.from_pretrained(self.model_id)
         self.model = AutoModelForImageTextToText.from_pretrained(self.model_id, dtype=dtype).to(device).eval()
 
-    def generate(self, image, prompt: str, max_new_tokens: int = 2048, **proc_kwargs) -> str:
+    def generate(self, image, prompt: str, max_new_tokens: int = 4096, **proc_kwargs) -> str:
         messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": prompt}]}]
         inputs = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True,
                                                     return_dict=True, return_tensors="pt", **proc_kwargs)
@@ -148,6 +154,7 @@ class XiaomiOCR(_HF):
     name = "xiaomi-ocr-0"
     tasks = {"kie": lambda m, img: m.generate(img, KIE_PROMPT), "kie2": lambda m, img: m.generate(img, KIE2_PROMPT),
              "kie3": lambda m, img: m.generate(img, KIE3_PROMPT),
+             "kie4": lambda m, img: m.generate(img, KIE4_PROMPT),
              "text": lambda m, img: m.generate(img, TEXT_PROMPT)}
 
 
@@ -176,14 +183,27 @@ def _payment(text: str) -> PaymentMethod | None:
     return PaymentMethod.CARD if card else PaymentMethod.CASH if cash else None
 
 
+_ITEM = re.compile(r'\{\s*"name"\s*:\s*"([^"]*)"\s*,\s*"quantity"\s*:\s*"([^"]*)"\s*,\s*"price"\s*:\s*"([^"]*)"'
+                   r'\s*,\s*"total"\s*:\s*"([^"]*)"\s*\}')
+
+
 def _json_block(raw: str) -> dict:
+    """The JSON object in the model output. If it was cut off (token cap) or is malformed, recover
+    the top-level "key": "value" pairs and the complete item objects instead of giving up."""
     m = re.search(r"\{.*\}", raw, re.S)
-    if not m:
-        return {}
-    try:
-        return json.loads(m.group())
-    except json.JSONDecodeError:
-        return {}
+    if m:
+        try:
+            return json.loads(m.group())
+        except json.JSONDecodeError:
+            pass
+    d: dict = {}
+    for k, v in re.findall(r'"([^"]+)"\s*:\s*"([^"]*)"', raw):
+        if k not in ("name", "quantity", "price", "total") and k not in d:
+            d[k] = v
+    items = [{"name": a, "quantity": b, "price": c, "total": e} for a, b, c, e in _ITEM.findall(raw)]
+    if items:
+        d["items"] = items
+    return d
 
 
 def _paid_by(d: dict) -> tuple[bool, bool]:

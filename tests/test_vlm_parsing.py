@@ -60,3 +60,16 @@ def test_mangled_v3_keys_still_read():
     assert r.payment_method.value == "card" and r.tax == 0
     r = kie_to_receipt('{"total_amount": "5", "paid_cash (Naqd / Karta)": "5.00", "paid_card (Naqdsiz / Karta)": "0.00"}')
     assert r.payment_method.value == "cash"
+
+
+def test_cut_off_json_still_gives_the_fields_before_the_cut():
+    raw = ('{"seller_name": "KFC", "total_amount": "88 000.00", "vat_amount (QQS / НДС / VAT / GST / Tax)": "9428.57",'
+           ' "items": [{"name": "LANCH BOX", "quantity": "1", "price": "44000", "total": "44000"},'
+           ' {"name": "LANCH BOX", "quantity": "1", "price": "44000", "total": "44000"}, {"name": "LAN')
+    r = kie_to_receipt(raw)
+    assert r.total == Decimal("88000") and r.tax == Decimal("9428.57") and len(r.items) == 2
+
+
+def test_v4_schema_puts_items_last():
+    from engines.vlm import KIE4_SCHEMA
+    assert list(KIE4_SCHEMA)[-1] == "items" and len(KIE4_SCHEMA) == 11

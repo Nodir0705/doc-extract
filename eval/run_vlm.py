@@ -151,7 +151,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=["gen", "score"])
     p.add_argument("--model", choices=["xiaomi", "paddle"], required=True)
-    p.add_argument("--task", choices=["kie", "kie2", "kie3", "text", "spotting", "ocr"], required=True)
+    p.add_argument("--task", choices=["kie", "kie2", "kie3", "kie4", "text", "spotting", "ocr"], required=True)
     p.add_argument("--sets", nargs="+", choices=list(SETS), required=True)
     p.add_argument("--vram-gb", type=float, default=3.0, help="cap for the PyTorch allocator (GPU is shared)")
     p.add_argument("--max-mp", type=float, default=1.00352, help="downscale photos to this many megapixels")
