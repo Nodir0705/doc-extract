@@ -305,7 +305,26 @@ Speed on the shared PC: PP-OCR 4-6 s per photo on 2 CPU threads (1.2 s on an M2 
 cores); Xiaomi-OCR-0 about 9 s and PaddleOCR-VL about 18 s per photo on a shared RTX 4070 Ti
 SUPER, without the optimized `causal_conv1d` / `flash-linear-attention` kernels.
 
-Sealed sets and PaddleOCR-VL: filled in below as the runs finish.
+**Sealed sets**, measured once with the settings above; the rules are the frozen round-1
+commit `3814e80` (the numbers of the round-1 sealed measurement). SROIE and CORD may be in
+the VLMs' training data; uzbek-fresh is only 5 receipts.
+
+| Set | Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | PaddleOCR-VL + rules | rules + Xiaomi fallback |
+|---|---|---|---|---|---|
+| CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% |
+| | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** |
+| | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% |
+| SROIE test (428) | Total | 80.6% | (running) | (running) | |
+| | Date | 95.8% | | | |
+| | Shop name | 74.1% | | | |
+| uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 |
+| | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** |
+| | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 |
+| | payment / shop | 4/5, 4/4 | 4/5, 2/4 | 4/5, 4/4 | 4/5, 4/4 |
+| | items F1 | 1.0/5 | 2.0/5 | 1.0/5 | 1.0/5 |
+
+(uzbek-fresh PaddleOCR-VL numbers are before the anti-loop regeneration; updated below if
+they change.)
 
 ---
 
