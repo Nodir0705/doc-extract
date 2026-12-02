@@ -147,3 +147,10 @@ def test_ocr_date_reader_stays_out_of_numbers():
 def test_clean_date_wins_over_ocr_tolerant_reader():
     r = receipt("Sana: 28.11.2026 14:35", "Chek 03 11.2025 | 10:00", "Jami | 100")
     assert str(r.date) == "2026-11-28"
+
+
+def test_total_takes_the_amount_after_the_keyword():
+    r = receipt("Nasi Goreng | 20.000", "1 Total | 20.000", "Cash | 50.000", "Change | 30.000")
+    assert r.total == Decimal("20000")
+    assert receipt("Suv | 3 400.00", "JAMI: 3 400.00").total == Decimal("3400")
+

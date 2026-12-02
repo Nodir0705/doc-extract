@@ -53,16 +53,24 @@ def amounts_in(text: str) -> list[Decimal]:
     return out
 
 
+def _word_pattern(w: str) -> str:
+    stem = w.endswith("*")
+    return r"(?<![^\W\d_])" + re.escape(w.rstrip("*")) + ("" if stem else r"(?![^\W\d_])")
+
+
 def _has(text: str, words: tuple[str, ...]) -> bool:
     """Whole-word match. A trailing * matches a word STEM, for Russian endings: "карт*" matches
     карта / карты / картой."""
     t = kw(text)
-    for w in words:
-        stem = w.endswith("*")
-        pat = re.escape(w.rstrip("*")) + ("" if stem else r"(?![^\W\d_])")
-        if re.search(rf"(?<![^\W\d_]){pat}", t):
-            return True
-    return False
+    return any(re.search(_word_pattern(w), t) for w in words)
+
+
+def _after(text: str, words: tuple[str, ...]) -> str:
+    """Keyword form of the text AFTER the last keyword: '1 Total 20.000' -> ' 20.000'.
+    (kw() only drops apostrophes, which never changes the value of an amount.)"""
+    t = kw(text)
+    ends = [m.end() for w in words for m in re.finditer(_word_pattern(w), t)]
+    return t[max(ends):] if ends else t
 
 
 # "jani", "jam1": the same word as OCR often misreads it (m<->n, i<->1)
@@ -94,7 +102,8 @@ def _total(rows: list[Row]) -> Decimal | None:
         for c, cell in enumerate(row.cells):
             if not _has(cell.text, TOTAL_WORDS) or _has(cell.text, NOT_TOTAL):
                 continue
-            values = [v for v in amounts_in(cell.text) if v > 0]
+            # only AFTER the keyword: in "1 Total | 20.000" the 1 is an item count, not the total
+            values = [v for v in amounts_in(_after(cell.text, TOTAL_WORDS)) if v > 0]
             if not values:                                     # value(s) in the next cells of the row
                 values = [v for nxt_cell in row.cells[c + 1:] if not _has(nxt_cell.text, VAT_WORDS)
                           for v in amounts_in(nxt_cell.text) if v > 0]
