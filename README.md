@@ -333,13 +333,17 @@ they change.)
 In priority order. Keep the protocol: one change at a time, measure with the scoreboard,
 keep it only if dev improves and no dev set regresses by more than one receipt.
 
-1. **Finish the VLM comparison** on the sealed sets and the Uzbek sets (section above).
-2. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
-   unseen Uzbek test set. Five arrived upstream (uzbek-fresh), far too few to compare
-   engines. This is the most valuable data the project can get.
-3. **Decide whether to close round 2** (section above) with one sealed measurement, or keep
-   the sealed sets for a bigger change. Any further rules: dev only, one at a time.
-4. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
+1. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
+   unseen Uzbek test set. The 5 uzbek-fresh receipts are far too few to rank the engines on
+   Uzbek, the question this project asks. This is the most valuable data the project can get.
+2. **Decide whether to close round 2** with one sealed measurement, or keep the sealed sets
+   for a bigger change (for example the hybrid below).
+3. **A smarter rules + VLM hybrid.** The simple fallback (VLM only where the rules found
+   nothing) cannot fix a wrong rules total. Next: when the two disagree, let a consistency
+   check pick (items sum, tendered − change, VAT rate). Design it on dev: generate the VLM
+   outputs for CORD-val and SROIE-dev first (`eval.run_vlm gen ... --sets cord-val sroie-dev`).
+4. VLM speed: install `causal_conv1d` / `flash-linear-attention` or serve with vLLM.
+5. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
 name customers see; `receipt_number` = **fiscal** number (the one in the soliq.uz QR link).
