@@ -167,3 +167,11 @@ def test_ocr_variants_of_qqs():
                 "1× 200 | = 200", "sh.J QQ5 (12%) | 21.43", "Savdo: | 4400,00", "sh.j. QOS: | 471,43",
                 "To'landi: | 4400,00")
     assert r.tax == Decimal("471.43")
+
+
+def test_tax_found_by_subtotal_arithmetic():
+    r = receipt("SUBTTL | 243,000", "SUC CHG 6% | 14,580", "PB1 10% | 25,758", "TOTAL | 283,338", "UISA | 283,338")
+    assert r.tax == Decimal("25758")
+    r = receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000", "Change | 38,000")
+    assert r.tax == Decimal("5636")
+    assert receipt("Subtotal | 100,000", "Service | 5,000", "Total | 105,000").tax is None

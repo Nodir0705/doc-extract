@@ -158,6 +158,38 @@ def _vat_amount(text: str) -> Decimal | None:
     return values[0] if values else None
 
 
+SUBTOTAL_WORDS = ("subtotal", "sub total", "sub-total", "subttl", "sub ttl", "net total")
+NOT_TAX_ADJ = ("service", "svc", "srv", "chg", "charge", "discount", "disc", "rounding", "round*", "tip*",
+               "gratuity", "delivery", "packaging", "bag", "cash", "card", "change", "paid")
+
+
+def _tax_by_arithmetic(rows: list[Row]) -> Decimal | None:
+    """Tax added on top of a subtotal, found by its arithmetic instead of its label ('PB1',
+    'PAJAK', 'P.Rest' are tax in Indonesia): below a subtotal row, the first row whose amount
+    equals subtotal + the rows between is the total, and the one positive in-between row that is
+    not a service, discount or rounding line, worth 0.5%-25% of the subtotal, is the tax."""
+    for s, row in enumerate(rows):
+        if not _has(row.text, SUBTOTAL_WORDS):
+            continue
+        vals = amounts_in(row.cells[-1].text)
+        if not vals or vals[-1] <= 0:
+            continue
+        base, adj = vals[-1], []
+        for j in range(s + 1, min(s + 7, len(rows))):
+            cell = rows[j].cells[-1].text
+            v = amounts_in(cell)
+            if not v:
+                continue
+            a = -v[-1] if cell.lstrip().startswith("-") else v[-1]
+            if adj and abs(base + sum(x for _, x in adj) - a) <= max(Decimal("0.02"), base * Decimal("0.0001")):
+                tax = [x for t, x in adj if x > 0 and not _has(t, NOT_TAX_ADJ)]
+                if len(tax) == 1 and base * Decimal("0.005") <= tax[0] <= base * Decimal("0.25"):
+                    return tax[0]
+                break
+            adj.append((rows[j].text, a))
+    return None
+
+
 def _vat(rows: list[Row], total_row: int) -> Decimal | None:
     total_vat, last = None, None
     for i, row in enumerate(rows):
@@ -173,6 +205,8 @@ def _vat(rows: list[Row], total_row: int) -> Decimal | None:
         if _has(row.text, ("jami", "итого", "всего", "total", "jam")) or i >= total_row:
             total_vat = v                                  # the receipt-level VAT line
         last = v
+    if total_vat is None and last is None:
+        return _tax_by_arithmetic(rows)
     return total_vat if total_vat is not None else last
 
 
