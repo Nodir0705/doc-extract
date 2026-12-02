@@ -331,16 +331,53 @@ def _fiscal(rows: list[Row]) -> FiscalInfo | None:
     return FiscalInfo(fiscal_module=module[1] if module else None, fiscal_sign=sign[1] if sign else None)
 
 
+# Legal-entity forms. A SUFFIX ends the legal name, so the text after it (registration number,
+# branch) is cut: "THE TOAST F&B SDN BHD (965752-T)" -> "THE TOAST F&B SDN BHD". A PREFIX form
+# ("OOO ...", "MCHJ ...") keeps the whole cell. Regexes, not _has(): "Sdn.Bhd", "S/B(587969-U)".
+LEGAL_SUFFIX = re.compile(r"(?<![^\W\d_])(?:sdn\.?\s*bhd|s\s*/\s*b|sb(?=\s*\(\s*\d)|berhad|bhd|ltd|limited|llc|"
+                          r"l\.l\.c\.|inc|corp(?:oration)?|plc|llp|pte|m\.?\s*ch\.?\s*j\.?|mchj|xk|aj|chp)(?![^\W\d_])",
+                          re.I)
+LEGAL_PREFIX = re.compile(r"^\W*(?:ooo|ооо|ип|ip|yatt|xususiy|mchj|m\.?\s*ch\.?\s*j\.?|xk|aj|chp)(?![^\W\d_])", re.I)
+OWNED_BY = re.compile(r"(?:owned|operated|managed)\s+by|a\s+(?:member|subsidiary)\s+of", re.I)
+
+
+def _legal_name(text: str) -> str | None:
+    t = text.strip()
+    if LEGAL_PREFIX.search(t):
+        return t
+    m = LEGAL_SUFFIX.search(t)
+    if m and sum(ch.isalpha() for ch in t[:m.start()]) >= 2:     # never at cell start ("S/B HEAVY DUTY ...")
+        return t[:m.end()].rstrip(" ,;:-")
+    return None
+
+
+def _legal(rows: list[Row]) -> str | None:
+    for row in rows[:8]:
+        for cell in row.cells:
+            name = _legal_name(cell.text)
+            if name:
+                # a bare marker cell ("MCHJ | \"ABC\""): the name is in the other cells of the row
+                return name if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) >= 3 else row.text.strip()
+    for i, row in enumerate(rows):                       # "Owned by / Dommal Food Services Sdn Bhd"
+        m = OWNED_BY.search(row.text)
+        if m:
+            for text in [row.text[m.end():]] + [c.text for c in (rows[i + 1].cells if i + 1 < len(rows) else [])]:
+                name = _legal_name(text)
+                if name:
+                    return name
+    return next((r.text.strip() for r in rows[:8] if _has(r.text, LEGAL_MARKERS)), None)
+
+
 def _merchant(rows: list[Row]) -> tuple[str, str | None]:
-    """(legal name, brand). Legal name = a top row with a legal-entity marker (MCHJ, OOO, XK...);
-    brand = the first name-like top row WITHOUT such a marker. If no legal row exists,
-    the brand stands in for the legal name (synthetic receipts print one name)."""
-    top = rows[:8]
-    legal = next((r.text.strip() for r in top if _has(r.text, LEGAL_MARKERS)), None)
+    """(legal name, brand). Legal name = the top cell with a legal-entity form (MCHJ, OOO, SDN BHD,
+    LTD...), cut after a suffix form; brand = the first name-like top row WITHOUT such a form.
+    If no legal row exists, the brand stands in for the legal name (synthetic receipts print one name)."""
+    legal = _legal(rows)
     brand = None
-    for row in top[:4]:
+    for row in rows[:4]:
         letters = sum(ch.isalpha() for ch in row.text)
-        if letters >= 2 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS):
+        if letters >= 2 and not _has(row.text, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS) \
+                and not any(_legal_name(c.text) for c in row.cells):
             brand = row.text.strip()
             break
     return legal or brand or "", brand

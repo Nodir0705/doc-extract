@@ -175,3 +175,23 @@ def test_tax_found_by_subtotal_arithmetic():
     r = receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000", "Change | 38,000")
     assert r.tax == Decimal("5636")
     assert receipt("Subtotal | 100,000", "Service | 5,000", "Total | 105,000").tax is None
+
+
+def test_legal_suffix_forms_cut_after_the_suffix():
+    r = receipt("Thank You. Please come again.", "Goods Sold.Are Not Returnable.", "011-3194 0284",
+                "Segi Cash & Carry Sdn.Bhd", "(317041-W)", "PT17920, SEKSYEN U9,")
+    assert r.merchant_name == "Segi Cash & Carry Sdn.Bhd"
+    r = receipt("KING'S CONFECTIONERY S/B 273500-U (GKJ}", "LOT NO. G23, GIANT KELANA JAYA", "TEL NO: 03 - 7803 0974")
+    assert r.merchant_name == "KING'S CONFECTIONERY S/B"
+    assert receipt("MYNEWS RETAIL SB(306295-X) FKA BISON STORES SB", "Total | 9.00").merchant_name == "MYNEWS RETAIL SB"
+
+
+def test_legal_name_after_owned_by_cue():
+    r = receipt("TAX INVOICE", "DOMINO'S PIZZA", "D-08, M Avenue , Jln 1", "38A", "Grand Total | 33.00",
+                "Owned by", "Dommal Food Services Sdn Bhd", "Co. No. 419060-A | 1")
+    assert r.merchant_name == "Dommal Food Services Sdn Bhd"
+
+
+def test_item_line_starting_with_s_b_is_not_a_legal_name():
+    r = receipt("MR. D.I.Y.", "S/B HEAVY DUTY SCOURPAD 5S 8315 | 3.90", "Total | 3.90")
+    assert r.merchant_name == "MR. D.I.Y."
