@@ -154,3 +154,16 @@ def test_total_takes_the_amount_after_the_keyword():
     assert r.total == Decimal("20000")
     assert receipt("Suv | 3 400.00", "JAMI: 3 400.00").total == Decimal("3400")
 
+
+def test_english_tax_rows_and_spaced_percent():
+    r = receipt("TAX INVOICE", "Sub Total | Rp 36.000", "Tax (10.0%) | Rp 3.600", "Total incl. tax | Rp 39.600")
+    assert r.tax == Decimal("3600")
+    r = receipt("A.MINERAL | 8.000 | 8.000", "TAX 10.00 % | 5,164", "TOTAL | 56,800")
+    assert r.tax == Decimal("5164")
+
+
+def test_ocr_variants_of_qqs():
+    r = receipt("1× 500 | =500", "sh.J QQS (12%) | 53,57", "1× 3700 | = 3 700", "sn J. QQS (12%) | 396.43",
+                "1× 200 | = 200", "sh.J QQ5 (12%) | 21.43", "Savdo: | 4400,00", "sh.j. QOS: | 471,43",
+                "To'landi: | 4400,00")
+    assert r.tax == Decimal("471.43")

@@ -42,7 +42,7 @@ def amounts_in(text: str) -> list[Decimal]:
     out = []
     for m in _NUMBER.finditer(text):
         token = m.group().strip()
-        if text[m.end():m.end() + 1] == "%":
+        if re.match(r"\s?%", text[m.end():]):              # "12%" and "10.00 %" are rates, not money
             continue
         n_digits = sum(ch.isdigit() for ch in token)
         if n_digits >= 9 and not re.search(r"[.,]\d{1,2}$", token):
@@ -126,13 +126,34 @@ def _total(rows: list[Row]) -> Decimal | None:
     return max(repeated) if repeated else None
 
 
+# VAT / tax keyword, searched on the ORIGINAL text (so m.end() indexes it). OCR variants of QQS
+# (Q read as O or 0, S as 5) as whole words; "Sh. J. QS" = "shu jumladan QQS" with a Q dropped.
+VAT_KEY = re.compile(r"(?<![^\W\d_])(?:qqs|q[o0]s|qq5|[o0]qs|ққс|ндс|vat|tax(?:es)?|gst|hst|pst|sst)(?![^\W\d_])"
+                     r"|(?<![^\W\d_])sh\.?\s*j\.?\s*q{1,2}[s5](?![^\W\d_])", re.I)
+EN_TAX = ("tax", "taxes", "gst", "hst", "pst", "sst", "vat")
+
+
+def _is_vat_row(text: str) -> bool:
+    """A row that states a VAT amount. English tax words also appear in headers ('TAX INVOICE',
+    'GST Reg No') and in total lines ('TOTAL INCL. GST | 9.60'), which are not VAT rows."""
+    if not VAT_KEY.search(text):
+        return False
+    if _has(text, EN_TAX):
+        if _has(text, ("invoice", "reg*", "id", "no", "number", "code")):
+            return False
+        if _has(text, ("incl*", "excl*", "before", "after", "without")) and \
+                _has(text, ("total", "amount", "amt", "subtotal", "sub total")):
+            return False
+    return True
+
+
 def _vat_amount(text: str) -> Decimal | None:
     """First amount AFTER the VAT keyword ('QQS JAMI 12.0%=739.29' -> 739.29, not a later number).
     'QQS siz' / 'без НДС' (= without VAT) -> 0."""
     t = kw(text)
     if re.search(r"qqs\s*s[i1l][z2]|без\s*ндс|ққс\s*сиз", t):
         return Decimal(0)
-    m = re.search(r"qqs|ққс|ндс|vat", t)
+    m = VAT_KEY.search(text)
     values = amounts_in(text[m.end():]) if m else amounts_in(text)
     return values[0] if values else None
 
@@ -140,7 +161,7 @@ def _vat_amount(text: str) -> Decimal | None:
 def _vat(rows: list[Row], total_row: int) -> Decimal | None:
     total_vat, last = None, None
     for i, row in enumerate(rows):
-        if not _has(row.text, VAT_WORDS):
+        if not _is_vat_row(row.text):
             continue
         v = _vat_amount(row.text)
         nxt = rows[i + 1].text if i + 1 < len(rows) else ""
