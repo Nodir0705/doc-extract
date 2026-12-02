@@ -24,10 +24,11 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Page orientation, deskewed row grouping, rule-based field extraction | ✅ round 1 done |
 | Measurement: text CER, field accuracy, dev scoreboard (+ per-receipt diff), sealed tests | ✅ done |
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
+| Round 2 rules | 🚧 dev only, sealed tests not measured: [Round 2](#round-2-dev-only-sealed-tests-not-measured) |
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) | 🚧 code in `engines/vlm.py`, see [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 144 passing.
+**Tests:** `uv run pytest` → 161 passing.
 
 ---
 
@@ -41,7 +42,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 144 passed
+uv run pytest -q                                      # expect: 161 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -64,21 +65,21 @@ r38, r39, r40). They were never used to write rules, so they are a small sealed 
 Latin + Cyrillic: macOS uses Arial Unicode automatically; on Linux install `fonts-noto-cjk`;
 anywhere else set `DOC_FONT=/path/to/font.ttf`.
 
-**Check your setup matches.** The dev scoreboard at the end of round 1 (commit `3814e80`,
-measured on a Linux PC) should print approximately (±2 receipts from different CPUs / ONNX
-builds; the synthetic set also depends on the font):
+**Check your setup matches.** The dev scoreboard at the head of branch `round1` (round 1 +
+round 2 so far, measured on a Linux PC) should print approximately (±2 receipts from
+different CPUs / ONNX builds; the synthetic set also depends on the font):
 
 | Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) |
 |---|---|---|---|---|
-| Total | 97.2% | 91.9% | 96.9% | 97.8% |
+| Total | 97.2% | 94.3% | 96.9% | 97.8% |
 | Date | 97.2% | 97.9% | — | 93.3% |
-| VAT | 94.4% | — | 73.9% | 96.0% |
+| VAT | 95.8% | — | 76.1% | 96.0% |
 | Tax ID | 81.7% | — | — | 91.8% |
 | Receipt number (fiscal) | 93.1% | — | — | — |
 | Fiscal sign | 93.1% | — | — | — |
 | Payment method | 97.0% | — | — | — |
-| Shop legal name | 50.0% | 93.6% | — | 97.8% |
-| Items F1 | 79.5% | — | 78.9% | 93.3% |
+| Shop legal name | 50.0% | 95.8% | — | 97.8% |
+| Items F1 | 83.3% | — | 81.2% | 95.6% |
 
 ---
 
@@ -219,9 +220,35 @@ masked card numbers are never amounts.
 - Folding every keyword through OCR confusions (U3): no dev receipt changed; only the narrow
   "total" one-edit match was kept.
 - Date P2/P3 (glued dates, fuzzy month names): rejected by the review as single-receipt rules.
-- ids-4/ids-5 (PINFL check-digit repair, fuzzy STIR): one shop each. Items P5 (Uzbek item
-  naming) and U5 (row grouping) were not tried.
+- ids-4/ids-5 (PINFL check-digit repair, fuzzy STIR): one shop each. U5 (row grouping) was
+  not tried. Items P5(a) and VAT P5 were done later, in round 2.
 - Unscored side effect checked: of 52 CORD-val receipts without a gold tax, 1 now gets a tax.
+
+---
+
+## Round 2 (dev only, sealed tests not measured)
+
+Started right after the round-1 sealed measurement, same protocol. The sealed tests were
+**not** measured for round 2: the gains are small and the decision to spend the sealed sets
+again is left open. Dev, round-1 end → now (receipts):
+
+| Change | Dev effect |
+|---|---|
+| "Due", "To be paid", "Payable" are total words | SROIE total +5 / −1 (the label keeps the pre-rounding amount) |
+| An integer glued to letters is not money ("6ST", "10CM") | SROIE total +1 |
+| "26 .50" → 26.50 | SROIE total +2 |
+| VAT rate consistency (proposal VAT P5): VAT = total × r / (100 + r) | VAT Uzbek +1, CORD +1 |
+| Every subtotal word ends the item region ("SUBTTL") | CORD items F1 +0.9 pts |
+| A printed "0" price is an item (CORD labels count zero-priced modifiers; this follows that labelling) | CORD items F1 +1.3 pts |
+| Item lines: a unit before the quantity is not a name, name from the left cell (items P5a) | items F1 Uzbek +2.7, synthetic +2.2 pts |
+| Shop name: suffix split over cells or alone on a row; boilerplate rows skipped | SROIE shop name +6 |
+
+Net: SROIE total 91.9 → 94.3%, shop name 93.6 → 95.8%; VAT Uzbek 94.4 → 95.8%, CORD 73.9 →
+76.1%; items F1 Uzbek 79.5 → 83.3%, CORD 78.9 → 81.2%, synthetic 93.3 → 95.6%.
+
+Disclosure: before a guard was added, the VLM scoring script once printed a rules column for
+the 5 uzbek-fresh receipts with round-2 rules; the numbers were identical to round 1.
+`eval/run_vlm.py` now refuses sealed sets without `--rules-ref` (the frozen commit).
 
 ---
 
@@ -261,9 +288,8 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
 2. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
    unseen Uzbek test set. Five arrived upstream (uzbek-fresh), far too few to compare
    engines. This is the most valuable data the project can get.
-3. **Round 2 error analysis** on dev, especially SROIE/CORD totals (the dev/test gap) and
-   Uzbek items (79.5% F1). The sealed tests are spent for round 1: measure them again only at
-   the end of round 2.
+3. **Decide whether to close round 2** (section above) with one sealed measurement, or keep
+   the sealed sets for a bigger change. Any further rules: dev only, one at a time.
 4. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
