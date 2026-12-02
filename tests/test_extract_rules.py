@@ -228,3 +228,33 @@ def test_labels_and_rows_below_subtotal_are_not_items():
     r = receipt("BOPNGA", "1 MINERAL 600 ML | 7,727", "1 BULGOGI RICE R | 33,636", "Subtotal | 41,364",
                 "Tax | 4,136", "Total | 45,500", "CASH | 50,000", "Cash CHANGE | -4,500")
     assert _items_of(r) == [("MINERAL 600 ML", 7727), ("BULGOGI RICE R", 33636)]
+
+
+def test_quantity_subtotal_tax_and_excl_lines_do_not_vote_for_the_total():
+    r = receipt("Total Qty: | 2 | 101.76", "Total Sales (Excluding GST) : | 96.00", "Total GST : | 5.76",
+                "Rounding : | -0.01", "Total Sales (Inclusive of GST) : | 101.75", "CASH : | 101.75")
+    assert r.total == Decimal("101.75")
+    r = receipt("SUB-TOTAL(EX) | 144.68", "TOTAL TAX | 8.68", "TOTAL | 153.35", "CASH | 153.35")
+    assert r.total == Decimal("153.35")
+
+
+def test_rounded_total_after_the_unrounded_one():
+    r = receipt("TOTAL INCL. GST | RM 8.11", "ROUNDING ADJUSTMENT | -RM 0.01", "TOTAL ROUNDED | RM 8.10",
+                "CASH | RM 50.00", "CHANGE | RM 41.90")
+    assert r.total == Decimal("8.10")
+
+
+def test_gst_summary_after_change_does_not_vote():
+    r = receipt("Total Sales (Inclusive of GST) : | 63.60", "CASH : | 63.60", "Change : | 0.00",
+                "GST SUMMARY", "Total: | 60.00 | 3.60", "Total : | 60.00")
+    assert r.total == Decimal("63.60")
+
+
+def test_tendered_minus_change_settles_the_total():
+    r = receipt("Total Excl. of GST | 139.62", "Total Incl. of GST | 48.00", "Subtotal : | 148.00",
+                "Payment : | 148.00", "Change Due : | 0.00")
+    assert r.total == Decimal("148.00")
+    r = receipt("SUB TOTAL | 10.00", "GRAND TOTAL | 1000", "CASH 20.00 MYR | 20.00", "CHANGE DUE | 10.00")
+    assert r.total == Decimal("10.00")
+    r = receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000", "Change | 38,000")
+    assert r.total == Decimal("62000")          # no total keyword read: tendered - change, not the cash

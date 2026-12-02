@@ -79,6 +79,9 @@ TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", 
                "total", "grand total")
 VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
 NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "qaytim", "сдача", "change")
+# Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
+# not the amount paid (but "Sub Total" still ends the item region).
+NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs")
 HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "чек", "receipt",
                 "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
 NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
@@ -88,9 +91,39 @@ NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "s
 CARD_WORDS = ("naqdsiz", "karta", "bank kartasi", "plastik", "uzcard", "humo", "visa", "mastercard",
               "bankcard", "cashless", "card", "безнал*", "карт*", "банковск*")
 CASH_WORDS = ("naqd", "naqd pul", "налич*", "cash")
+CHANGE_WORDS = ("qaytim", "сдача", "change", "change due")
 LEGAL_MARKERS = ("mchj", "m.ch.j", "ooo", "ооо", "xk", "yatt", "ип", "ip", "aj", "llc", "chp", "xususiy")
 
 # ------------------------------------------------------------------ single fields
+
+
+_TOTAL_TOKENS = {t for w in TOTAL_WORDS for t in w.split()}
+TENDER_WORDS = CASH_WORDS + CARD_WORDS + ("paid", "payment", "received", "tender*", "pay")
+
+
+def _tendered_minus_change(rows: list[Row]) -> Decimal | None:
+    """Tendered amount (cash/card/paid row just above the change row) minus the change."""
+    for i, row in enumerate(rows):
+        if not _has(row.text, CHANGE_WORDS):
+            continue
+        change = amounts_in(_after(row.text, CHANGE_WORDS))
+        if not change:
+            return None
+        for j in range(i - 1, max(-1, i - 4), -1):
+            if _has(rows[j].text, TENDER_WORDS) and not _has(rows[j].text, CHANGE_WORDS):
+                paid = amounts_in(rows[j].cells[-1].text)       # one clean amount: not "78-10"
+                if len(paid) == 1 and paid[0] > change[-1]:
+                    return paid[0] - change[-1]
+                return None
+        return None
+    return None
+
+
+def _tax_only(text: str) -> bool:
+    """'Total GST', 'TOTAL TAX', 'TAX TOTAL:' state the tax, not the total. 'Total incl. GST'
+    and 'Total with GST' have another word and stay totals."""
+    words = re.findall(r"[^\W\d_]+", kw(text))
+    return any(w in EN_TAX for w in words) and all(w in EN_TAX or w in _TOTAL_TOKENS for w in words)
 
 
 def _total(rows: list[Row]) -> Decimal | None:
@@ -98,9 +131,13 @@ def _total(rows: list[Row]) -> Decimal | None:
     so keywords are checked per cell, not per row). Fallbacks: cash + card paid; then the largest
     amount printed at least twice (fiscal receipts repeat the total: total, paid, card slip)."""
     votes: Counter = Counter()
+    late_votes: Counter = Counter()          # printed after the change row
+    last_vote: dict = {}
+    # The change row closes the sale: "Total : 60.00 | 3.60" printed after it is a GST summary.
+    change_row = next((i for i, r in enumerate(rows) if _has(r.text, CHANGE_WORDS) and amounts_in(r.text)), None)
     for i, row in enumerate(rows):
         for c, cell in enumerate(row.cells):
-            if not _has(cell.text, TOTAL_WORDS) or _has(cell.text, NOT_TOTAL):
+            if not _has(cell.text, TOTAL_WORDS) or _has(cell.text, NOT_TOTAL_VOTE) or _tax_only(cell.text):
                 continue
             # only AFTER the keyword: in "1 Total | 20.000" the 1 is an item count, not the total
             values = [v for v in amounts_in(_after(cell.text, TOTAL_WORDS)) if v > 0]
@@ -114,10 +151,29 @@ def _total(rows: list[Row]) -> Decimal | None:
             if not values and sum(ch.isalpha() for ch in nxt) <= 4:   # "To'lov uchun jami" / "29 000.00 UZS"
                 values = [v for v in amounts_in(nxt) if v > 0]
             if values:
-                votes[values[-1] if len(values) == 1 else values[0]] += 1
+                v = values[-1] if len(values) == 1 else values[0]
+                late = change_row is not None and i > change_row
+                (late_votes if late else votes)[v] += 1
+                last_vote.setdefault(v, i) if late else last_vote.__setitem__(v, i)
+    if not votes:
+        votes = late_votes
+    paid_back = _tendered_minus_change(rows)
+    if paid_back is not None:
+        # tendered - change is the amount paid: trust it when the receipt prints it as a total
+        # (or anywhere else besides the tendered row) - it settles misread or competing totals
+        printed = Counter(v for r in rows for v in set(amounts_in(r.text)))
+        on_total_rows = {v for r in rows if any(_has(c.text, TOTAL_WORDS) for c in r.cells) for v in amounts_in(r.text)}
+        if paid_back in votes or paid_back in on_total_rows or printed[paid_back] >= 2 or not votes:
+            return paid_back
     if votes:
         top = max(votes.values())
-        return max(v for v, n in votes.items() if n == top)
+        tied = [v for v, n in votes.items() if n == top]
+        best = max(tied)
+        # A rounding adjustment prints two totals within cents of each other ("Total incl. GST 8.11 /
+        # Rounding -0.01 / TOTAL ROUNDED 8.10"): the LATER one is the amount paid. Otherwise the
+        # larger one (VAT and other fractions of the total are smaller).
+        close = [v for v in tied if best - v <= best * Decimal("0.01")]
+        return max(close, key=lambda v: last_vote[v])
     paid = _paid(rows)
     if paid["cash"] + paid["card"]:
         return paid["cash"] + paid["card"]
