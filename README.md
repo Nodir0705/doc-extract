@@ -25,10 +25,10 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Measurement: text CER, field accuracy, dev scoreboard (+ per-receipt diff), sealed tests | ✅ done |
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
 | Round 2 rules | 🚧 dev only, sealed tests not measured: [Round 2](#round-2-dev-only-sealed-tests-not-measured) |
-| VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) | 🚧 code in `engines/vlm.py`, see [VLM engines](#vlm-engines) |
+| VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 161 passing.
+**Tests:** `uv run pytest` → 164 passing.
 
 ---
 
@@ -42,7 +42,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 161 passed
+uv run pytest -q                                      # expect: 164 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -172,6 +172,11 @@ uv run python -m eval.scoreboard --save <name>                  # snapshot to co
 uv run python -m eval.dump_failures --data sroie --fields total date merchant_name   # dev failures only
 uv run python -m eval.run_field_eval --data uzbek               # per-split table (also: sroie --split dev, cord-val, synth)
 uv run python -m eval.run_text_eval --recs v6 cyrillic          # recognizer CER on synthetic
+# VLMs: generate on a GPU in a separate venv (torch + transformers 5.17), score on the CPU:
+<vlm-venv>/bin/python -m eval.run_vlm gen --model xiaomi --task kie4 --max-mp 2.5 --sets uzbek --vram-gb 3
+<vlm-venv>/bin/python -m eval.run_vlm gen --model paddle --task spotting --max-mp 1.605632 --sets uzbek
+uv run python -m eval.run_vlm score --model xiaomi --task kie4 --max-mp 2.5 --sets uzbek cord-val sroie-dev
+uv run python -m eval.run_vlm score ... --sets sroie-test cord uzbek-fresh --rules-ref 3814e80 [--combine]
 # Sealed test, ONCE at the end of a round (aggregates only; delete per-receipt files after):
 uv run python -m eval.warm_cache --sets sroie-test cord uzbek-fresh
 uv run python -m eval.run_field_eval --data sroie --split test
@@ -312,19 +317,43 @@ SUPER, without the optimized `causal_conv1d` / `flash-linear-attention` kernels.
 commit `3814e80` (the numbers of the round-1 sealed measurement). SROIE and CORD may be in
 the VLMs' training data; uzbek-fresh is only 5 receipts.
 
-| Set | Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | PaddleOCR-VL + rules | rules + Xiaomi fallback |
-|---|---|---|---|---|---|
-| CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% |
-| | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** |
-| | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% |
-| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | 83.4% (p=0.017) | 81.3% |
-| | Date | 95.8% | **98.8%** (p=0.004) | 97.2% (p=0.26) | 97.9% |
-| | Shop name | 74.1% | 79.2% (p=0.09) | 76.9% (p=0.023) | 74.1% |
-| uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 |
-| | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** |
-| | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 |
-| | payment / shop | 4/5, 4/4 | 4/5, 2/4 | 4/5, 4/4 | 4/5, 4/4 |
-| | items F1 | 1.0/5 | 2.0/5 | 1.0/5 | 1.0/5 |
+| Set | Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | PaddleOCR-VL + rules | rules + Xiaomi fallback | rules + Xiaomi by evidence |
+|---|---|---|---|---|---|---|
+| CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% | 91.6% |
+| | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** | **82.9%** |
+| | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% | 80.5% |
+| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | 83.4% (p=0.017) | 81.3% | 84.6% |
+| | Date | 95.8% | **98.8%** (p=0.004) | 97.2% (p=0.26) | 97.9% | 97.9% |
+| | Shop name | 74.1% | 79.2% (p=0.09) | 76.9% (p=0.023) | 74.1% | 74.1% |
+| uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 | 5/5, 5/5 |
+| | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** | 3/4, **4/4** |
+| | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 | 4/5, 5/5 |
+| | payment / shop | 4/5, 4/4 | 4/5, 2/4 | 4/5, 4/4 | 4/5, 4/4 | 4/5, 4/4 |
+| | items F1 | 1.0/5 | 2.0/5 | 1.0/5 | 1.0/5 | 2.0/5 |
+
+"By evidence" is `engines/hybrid.py`: rules first, VLM for missing fields, and when the two
+totals differ the one the printed receipt supports (tendered − change, printed somewhere, an
+item list adds up) wins; ties keep the rules. Its settings were frozen on dev (Uzbek, CORD
+validation, SROIE dev: totals 100 / 98.0 / 97.5% vs rules 97.2 / 96.9 / 94.3% and Xiaomi
+97.2 / 100 / 93.6%) before its single sealed measurement.
+
+### What the comparison says
+
+- **Unseen English layouts (SROIE, CORD test): the 0.9B Xiaomi-OCR-0 beats the tuned rules**
+  on total (90.7 vs 80.6%, 97.9 vs 80.0%), date and items, but not on CORD VAT. Both sets may
+  be in its training data, so this is an upper bound for the VLM.
+- **Uzbek (dev, in-sample for the rules):** the VLM matches the rules on total, date, tax ID
+  and shop name, but not on the Uzbek fiscal fields (receipt number 29%, fiscal sign 65%) or
+  VAT. The evidence-based hybrid is the best Uzbek system on dev (total 100%) and keeps every
+  fiscal field of the rules.
+- **The hybrid's "ties keep the rules" was right on Uzbek and SROIE dev but cost it on the
+  sealed English sets** (84.6% vs the VLM's 90.7% on SROIE). Which policy is right for Uzbek
+  can only be settled on fresh Uzbek receipts.
+- **A better reader helps the same rules on SROIE/CORD** (PaddleOCR-VL + rules: +3 and +9.5
+  points on total) **but not on Uzbek**, where the rules depend on PP-OCR's cells.
+- **Preprocessing mattered more than the model at first:** input resolution, the token cap,
+  the order of the JSON keys and decoding loops moved Xiaomi's Uzbek dev total from 86% to
+  97% and its tax ID from 3% to 83%.
 
 (The anti-loop regeneration changed no uzbek-fresh output.)
 
@@ -340,10 +369,9 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
    Uzbek, the question this project asks. This is the most valuable data the project can get.
 2. **Decide whether to close round 2** with one sealed measurement, or keep the sealed sets
    for a bigger change (for example the hybrid below).
-3. **A smarter rules + VLM hybrid.** The simple fallback (VLM only where the rules found
-   nothing) cannot fix a wrong rules total. Next: when the two disagree, let a consistency
-   check pick (items sum, tendered − change, VAT rate). Design it on dev: generate the VLM
-   outputs for CORD-val and SROIE-dev first (`eval.run_vlm gen ... --sets cord-val sroie-dev`).
+3. **Hybrid tie policy on Uzbek.** With fresh Uzbek receipts, check whether ties should go to
+   the VLM (better on the English sealed sets) or the rules (better on Uzbek and SROIE dev),
+   and add a VAT-rate check to the total evidence.
 4. VLM speed: install `causal_conv1d` / `flash-linear-attention` or serve with vLLM.
 5. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
 
