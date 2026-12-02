@@ -68,10 +68,28 @@ def to_receipt(task: str, raw: str):
     return extract(spotting_to_lines(raw) if task == "spotting" else text_to_lines(raw))
 
 
+def _rules_at(ref: str | None):
+    """extract() of the current rules, or of the rules at a git commit. Sealed sets must be scored
+    with the FROZEN rules of their last measurement, never with rules of a round in progress."""
+    if not ref:
+        from engines.extract_rules import extract
+        return extract
+    import subprocess
+    import types
+    src = subprocess.run(["git", "show", f"{ref}:engines/extract_rules.py"], capture_output=True, text=True,
+                         check=True).stdout
+    mod = types.ModuleType(f"extract_rules_{ref}")
+    mod.__file__ = f"<{ref}:engines/extract_rules.py>"
+    exec(compile(src, mod.__file__, "exec"), mod.__dict__)
+    return mod.extract
+
+
 def score(args) -> None:
-    from engines.extract_rules import extract
     from engines.vlm import MODELS, cache_path, fill_missing
     from eval.field_metrics import compare
+    if set(args.sets) & SEALED and not args.rules_ref:
+        raise SystemExit("sealed sets need --rules-ref <commit of the last sealed measurement of the rules>")
+    extract = _rules_at(args.rules_ref)
     cls = MODELS[args.model]
     engine = _ppocr()
     for s in args.sets:
@@ -138,6 +156,7 @@ def main() -> None:
     p.add_argument("--vram-gb", type=float, default=3.0, help="cap for the PyTorch allocator (GPU is shared)")
     p.add_argument("--max-mp", type=float, default=1.00352, help="downscale photos to this many megapixels")
     p.add_argument("--dump", action="store_true", help="score: save per-receipt predictions (dev sets only)")
+    p.add_argument("--rules-ref", help="score: compare with the rules at this commit (required for sealed sets)")
     args = p.parse_args()
     gen(args) if args.mode == "gen" else score(args)
 
