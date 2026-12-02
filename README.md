@@ -274,8 +274,36 @@ Settings were chosen on **Uzbek dev only**, then run once on the sealed sets:
 | v2 (hints as values) | the model copied the hints back ("cash or card") | dropped |
 | v3 (label names in the keys, empty values, cash/card amounts) | on 12 photos: tax ID 6 vs 1, fiscal sign 6 vs 0 | **used** |
 | PaddleOCR-VL `use_cache` | ships `false`: 372 s instead of 12 s per receipt | `use_cache=True` |
+| Token cap 2048 | 7/72 Xiaomi outputs unparseable (the item list ran into the cap before the total), 13/72 PaddleOCR-VL cut off | cap 4096, item list last in the schema (**v4**), cut-off JSON parsed |
+| PaddleOCR-VL greedy loops | 13/72 photos loop ("n1n1n1…", one line 683 times) | `no_repeat_ngram_size=30` for spotting |
 
-Results: filled in below as the runs finish.
+**Uzbek dev (72 photos)**, final settings. Not a clean test for anyone: the rules were written
+on these photos and the Xiaomi prompt/resolution were chosen on them. p = exact McNemar on
+the paired receipts (indicative only: 72 photos of 51 receipts are not independent).
+
+| Field | PP-OCR + rules | Xiaomi-OCR-0 (JSON) | p | rules + Xiaomi where rules found nothing |
+|---|---|---|---|---|
+| Total | 97.2% | 97.2% | 1.0 | 97.2% |
+| Date | 97.2% | 95.8% | 1.0 | 97.2% |
+| VAT | 95.8% | 84.5% | 0.008 | 95.8% |
+| Tax ID | 81.7% | 83.3% | 1.0 | 83.3% |
+| Receipt number (fiscal) | 93.1% | 29.2% | <0.001 | 93.1% |
+| Fiscal sign | 93.1% | 65.3% | <0.001 | 94.4% |
+| Payment | 97.0% | 69.7% | <0.001 | 97.0% |
+| Shop name | 50.0% | 53.1% | 0.80 | 50.0% |
+| Items F1 | 83.3% | 58.5% | — | 83.3% |
+
+Before the resolution and token-cap fixes the same model scored 86-89% on total and 3% on
+tax ID: most of the first gap was preprocessing, not the model. Xiaomi-OCR-0 reads totals,
+dates, tax IDs and shop names as well as the tuned rules, but it does not know the Uzbek
+fiscal conventions (it returns the shop's counter or the 14-digit PINFL as the receipt
+number, and confuses the fiscal module ID with the fiscal sign).
+
+Speed on the shared PC: PP-OCR 4-6 s per photo on 2 CPU threads (1.2 s on an M2 with all
+cores); Xiaomi-OCR-0 about 9 s and PaddleOCR-VL about 18 s per photo on a shared RTX 4070 Ti
+SUPER, without the optimized `causal_conv1d` / `flash-linear-attention` kernels.
+
+Sealed sets and PaddleOCR-VL: filled in below as the runs finish.
 
 ---
 
