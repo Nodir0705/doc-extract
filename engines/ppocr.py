@@ -70,22 +70,24 @@ class PPOCREngine:
         rotation = 0
         if self.auto_orient:
             image, rotation = upright(image, self._ocr)
-        lines = self._read(image)
-        if self.auto_orient and looks_upside_down(group_rows(lines)):
-            # The page-level vote turned an upright page upside down (or missed one): read it
-            # again at 180 degrees and keep that pass only if its rows now look upright and the
-            # recognizer is not less sure of them.
-            again = self._read(cv2.rotate(image, cv2.ROTATE_180))
-            u2, r2 = row_balance(group_rows(again))
-            if r2 > u2 and _mean_score(again) >= _mean_score(lines) - 0.01:
+        # Once the PAGE is upright, a per-crop 180-degree flip can only be wrong: on upright pages
+        # the classifier flipped short or symmetric crops ("8000" read as "0008").
+        use_cls = self.angle_cls and not self.auto_orient
+        lines = self._read(image, use_cls)
+        if self.auto_orient and (rotation >= 180 or looks_upside_down(group_rows(lines))):
+            # The page vote flipped the page (it is wrong on some upright pages), or the rows look
+            # mirrored: read the other orientation too and keep the one the recognizer reads
+            # with more confidence (upside-down text gets clearly lower scores).
+            again = self._read(cv2.rotate(image, cv2.ROTATE_180), use_cls)
+            if _better(again, lines):
                 lines, rotation = again, (rotation + 180) % 360
         latency = (time.perf_counter() - t0) * 1000
         return OCRResult(lines=lines, latency_ms=latency, rotation=rotation)
 
-    def _read(self, image: np.ndarray) -> list[OCRLine]:
+    def _read(self, image: np.ndarray, use_cls: bool) -> list[OCRLine]:
         # Pass every switch explicitly: RapidOCR's call options are STICKY (a call with
         # use_rec=False changes the engine's settings for all later calls).
-        out = self._ocr(image, use_det=True, use_cls=self.angle_cls, use_rec=True)
+        out = self._ocr(image, use_det=True, use_cls=use_cls, use_rec=True)
         lines = []
         if out.boxes is not None:
             for box, text, score in zip(out.boxes, out.txts, out.scores):
@@ -97,6 +99,17 @@ class PPOCREngine:
 
 def _mean_score(lines: list[OCRLine]) -> float:
     return float(np.mean([l.score for l in lines])) if lines else 0.0
+
+
+def _better(a: list[OCRLine], b: list[OCRLine]) -> bool:
+    """Is reading a more likely upright than reading b? Clearly higher recognizer confidence wins;
+    when the scores are close, the reading whose rows end in amounts (R - U) wins."""
+    sa, sb = _mean_score(a), _mean_score(b)
+    if abs(sa - sb) > 0.02:
+        return sa > sb
+    ua, ra = row_balance(group_rows(a))
+    ub, rb = row_balance(group_rows(b))
+    return ra - ua > rb - ub
 
 
 if __name__ == "__main__":
