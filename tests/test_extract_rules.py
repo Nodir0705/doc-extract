@@ -294,3 +294,13 @@ def test_zero_vat_receipts():
     r = receipt("1.000 dona X 10 000.00", "QQS siz | 0", "1.000 dona X 11 200.00", "QQS 12% | 1 200.00",
                 "To'lov uchun jami | 21 200.00", "Jami QQS | 1 200.00")
     assert r.tax == Decimal("1200.00")
+
+
+def test_receipt_vat_is_the_sum_of_per_item_lines():
+    r = receipt("BC:4700000000001 | Narx1: 9'900.00*1Wr.=9'900.00s0'm", "MXIK: 01234567890 | sh.J. QQs 12,00%=1'060.71",
+                "2.SHOK, BATON. KARAMEL 72GR TWIX XTRA.", "BC:4700000000002 | Narx: 12'500.00*1Wr.=12'500.00s0'm",
+                "MXIK: 01234567891 | sh.J. QQs 12.00%=1'339.29", "CASHLESS =22'400.00", "JAMI =22'400.00")
+    assert r.tax == Decimal("2400.00")
+    r = receipt("1× 200 | = 200", "sh.J QQS (12%) | 21.43", "1× 300 | = 300", "sh.J QQS (12%) | 32.14",
+                "Savdo: | 500,00", "sh.j. QQS: | 53,57", "To'landi: | 500,00")
+    assert r.tax == Decimal("53.57")

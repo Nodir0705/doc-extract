@@ -299,9 +299,28 @@ def _tax_by_arithmetic(rows: list[Row]) -> Decimal | None:
     return None
 
 
+def _per_item_vat(rows: list[Row], cands: list[tuple[int, Decimal, bool]]) -> Decimal:
+    """No receipt-level VAT line was recognised, only several VAT lines. VAT is additive:
+    a line equal to the sum of the lines above it is the receipt VAT; a line below the first total
+    row after the VAT lines is receipt-level; an unrated line after rated item lines is too;
+    otherwise the receipt VAT is the sum of the per-item lines."""
+    vals = [v for _, v, _ in cands]
+    for k in range(len(vals) - 1, 0, -1):
+        if abs(vals[k] - sum(vals[:k])) <= Decimal("0.02"):
+            return vals[k]
+    ref = next((i for i in range(cands[0][0] + 1, len(rows))
+                if _has(rows[i].text, TOTAL_WORDS) and not _has(rows[i].text, NOT_TOTAL)), len(rows))
+    after = [v for i, v, _ in cands if i >= ref]
+    if after:
+        return after[-1]
+    if not cands[-1][2] and any(rate for _, _, rate in cands[:-1]):
+        return vals[-1]
+    return sum(vals)
+
+
 def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decimal | None:
     total_vat, last = None, None
-    values, markers = [], 0
+    values, markers, cands = [], 0, []
     for i, row in enumerate(rows):
         if not _is_vat_row(row.text):
             continue
@@ -315,11 +334,14 @@ def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decim
         if v is None:
             continue
         values.append(v)
+        cands.append((i, v, "%" in row.text))
         if _has(row.text, ("jami", "итого", "всего", "total", "jam")) or i >= total_row:
             total_vat = v                                  # the receipt-level VAT line
         last = v
     if total_vat is None and last is None:
         return _tax_by_arithmetic(rows)
+    if total_vat is None and len(cands) > 1:
+        return _per_item_vat(rows, cands)
     if total_vat is not None and total_vat > 0 and total:
         # Every item says "QQS siz" (VAT-free) and the receipt-level line is a tiny amount: a
         # misread 0.00 ("Jami QQS 0.60" with 1 VAT-free item, total 24 000).
