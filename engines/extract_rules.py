@@ -628,13 +628,17 @@ def _join_wrapped(name: str, rows: list[Row], i: int, suffix_cut: bool) -> str:
 
 def _legal(rows: list[Row]) -> str | None:
     for i, row in enumerate(rows[:8]):
-        for cell in row.cells:
-            name = _legal_name(cell.text)
+        # per cell first; then the whole row, for a suffix split over cells ("SUBANG HEALTHCARE SDN | BHD")
+        for text in [c.text for c in row.cells] + ([row.text] if len(row.cells) > 1 else []):
+            name = _legal_name(text)
             if name:
                 # a bare marker cell ("MCHJ | \"ABC\""): the name is in the other cells of the row
                 if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) < 3:
                     return row.text.strip()
                 return _join_wrapped(name, rows, i, suffix_cut=not LEGAL_PREFIX.search(name))
+        # a row that is only a suffix ("Sdn Bhd") ends the name printed on the row above
+        if i > 0 and (m := LEGAL_SUFFIX.fullmatch(row.text.strip().rstrip("."))) and _name_like(rows[i - 1]):
+            return f"{rows[i - 1].text.strip()} {m.group()}"
     for i, row in enumerate(rows):                       # "Owned by / Dommal Food Services Sdn Bhd"
         m = OWNED_BY.search(row.text)
         if m:
@@ -653,9 +657,11 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
     brand = None
     for i, row in enumerate(rows[:8]):
         t = _strip_title(row.text)
-        if sum(ch.isalpha() for ch in t) < 2 or _has(t, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS) \
+        if sum(ch.isalpha() for ch in t) < 3 or _has(t, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS + BOILERPLATE) \
                 or any(_legal_name(c.text) for c in row.cells):
             continue
+        if len(row.cells) > 1 and all(sum(ch.isalpha() for ch in c.text) <= 4 for c in row.cells):
+            continue                                       # OCR fragments of a logo: "Cele | R", "1 | Aosi"
         if not any(ch.isupper() for ch in t):              # photo background: "show as icons", "esc"
             continue
         if sum(ch.isdigit() for ch in t) >= 5 or re.search(r"\d[.,]\d{2}(?!\d)", t):   # IDs, amounts
@@ -664,6 +670,9 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
         break
     return legal or brand or "", brand
 
+
+# Receipt boilerplate printed at the top of some receipts, never a shop name.
+BOILERPLATE = ("thank*", "returnable", "visit*", "welcome", "shopping", "goods sold", "cashier", "please")
 
 # Document titles printed before (or instead of) the shop name: "CHEK-INVOYS, KFC Файз".
 TITLE = re.compile(r"^\s*(?:chek[\s-]*invoys|xarid\s+cheki|kassa\s+cheki|savdo\s+cheki|(?:simplified\s+)?tax\s+invoice|"

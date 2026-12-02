@@ -417,3 +417,14 @@ def test_item_name_not_a_unit_and_from_the_left_cell():
     assert [i.name for i in r.items] == ["Hydrolife suv 1,5 л"]
     r = receipt("Лонг Чикен", "dona 1,00 x 35208,33 = | 35208,33", "Jami | 35208,33")
     assert [i.name for i in r.items] == ["Лонг Чикен"]
+
+
+def test_shop_name_suffix_split_or_alone_and_boilerplate_skipped():
+    assert receipt("SIMPLIFIED TAX INVOICE", "AA PHARMACY", "SUBANG HEALTHCARE SDN | BHD",
+                   "1118258-K").merchant_name == "SUBANG HEALTHCARE SDN BHD"
+    assert receipt("Nandos.", "PERi-PERI CHICKEN", "Nando's Chickenland Malaysia", "Sdn Bhd",
+                   "Nando's 1 Mont Kiara").merchant_name == "Nando's Chickenland Malaysia Sdn Bhd"
+    r = receipt("A0315", "TQ FOR SHOPPING WITH myNEWS.com", "PAGOH REST AND SERVICE AREA", "LOT R1, KWS REHAT")
+    assert r.merchant_name == "PAGOH REST AND SERVICE AREA"
+    assert receipt("Cele | R", "MBB | 264100", "KEDAI PAPAN YEW CHUAN", "(0005583085-K)").merchant_name == \
+        "KEDAI PAPAN YEW CHUAN"
