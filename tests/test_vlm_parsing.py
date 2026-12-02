@@ -42,3 +42,21 @@ def test_v3_keys_with_hints_and_paid_amounts():
                        ' "paid_cash (Naqd / Наличные / Cash)": "0.00", "paid_card (Naqdsiz / Karta / Card)": "100.00",'
                        ' "vat_amount (QQS / НДС / VAT / GST / Tax)": "10.71"}')
     assert r.merchant_tax_id == "301234567" and r.payment_method.value == "card" and r.tax == Decimal("10.71")
+
+
+def test_hybrid_keeps_rules_and_fills_only_gaps():
+    from engines.vlm import fill_missing
+    from schemas.documents import Receipt
+    rules = Receipt(merchant_name="ERA", total=Decimal("100"), receipt_number=None)
+    vlm = Receipt(merchant_name="Tinda", total=Decimal("90"), receipt_number="36785")
+    h = fill_missing(rules, vlm)
+    assert (h.merchant_name, h.total, h.receipt_number) == ("ERA", Decimal("100"), "36785")
+
+
+def test_mangled_v3_keys_still_read():
+    r = kie_to_receipt('{"seller_tax_id (STIR / INN / JSHSHR / GST ID)": "301234567", "total_amount": "26 000.00",'
+                       ' "paid_cad (Naqd / / Cash)": "0.00", "paid_card (Naqdsiz / Karta / Turi)": "UZCARD",'
+                       ' "vat_amount (QQS / / GST)": "0.00"}')
+    assert r.payment_method.value == "card" and r.tax == 0
+    r = kie_to_receipt('{"total_amount": "5", "paid_cash (Naqd / Karta)": "5.00", "paid_card (Naqdsiz / Karta)": "0.00"}')
+    assert r.payment_method.value == "cash"

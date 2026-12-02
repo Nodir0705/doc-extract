@@ -186,13 +186,40 @@ def _json_block(raw: str) -> dict:
         return {}
 
 
+def _paid_by(d: dict) -> tuple[bool, bool]:
+    """(paid by cash, paid by card) from the v3 'paid_*' keys, whatever the model did to them.
+    The key name decides cash or card; a positive amount, or a non-numeric value such as
+    "UZCARD" or a masked card number, means this way was used."""
+    cash = card = False
+    for k, v in d.items():
+        if not isinstance(k, str) or not k.lower().startswith("paid"):
+            continue
+        v = str(v or "").strip()
+        if re.fullmatch(r"[\d\s.,'’]*", v):
+            if not (parse_amount(v) or 0) > 0:
+                continue
+        elif not re.search(r"[A-Za-z*]", v):
+            continue
+        name, _, hint = k.lower().partition(" (")
+        if "card" in name or (("cash" not in name) and re.search(r"naqdsiz|card|karta", hint)):
+            card = True
+        else:
+            cash = True
+    return cash, card
+
+
 def kie_to_receipt(raw: str) -> Receipt:
     """Model JSON -> Receipt. Unparseable values become None (total: 0 = 'not found', as for the rules)."""
     d = _json_block(raw)
     hints = {v for v in KIE2_SCHEMA.values() if isinstance(v, str) and v}
 
-    def s(k: str) -> str:                       # value of the key that starts with k (v3 keys carry hints)
-        key = next((x for x in d if isinstance(x, str) and x.split(" (")[0] == k), k)
+    def s(k: str) -> str:
+        """Value of key k. v3 keys carry hints ("seller_tax_id (STIR / INN ...)") and the model
+        copies them imperfectly ("paid_cad (Naqd / / Cash)"), so match the part before " (" loosely."""
+        from difflib import SequenceMatcher
+        keys = [x for x in d if isinstance(x, str)]
+        key = next((x for x in keys if x.split(" (")[0] == k), None) or \
+            next((x for x in keys if SequenceMatcher(None, x.split(" (")[0], k).ratio() >= 0.85), k)
         v = str(d.get(key) or "").strip()
         return "" if v in hints else v
     items = []
@@ -204,7 +231,7 @@ def kie_to_receipt(raw: str) -> Receipt:
             items.append(LineItem(name=str(it.get("name") or "?"), quantity=parse_amount(str(it.get("quantity") or "")),
                                   unit_price=parse_amount(str(it.get("price") or "")), total_price=total))
     tax = parse_amount(s("total_tax") or s("vat_amount"))
-    cash, card = parse_amount(s("paid_cash")) or 0, parse_amount(s("paid_card")) or 0
+    cash, card = _paid_by(d)
     payment = (PaymentMethod.MIXED if cash and card else PaymentMethod.CARD if card else
                PaymentMethod.CASH if cash else _payment(s("payment_method")))
     return Receipt(
@@ -246,3 +273,21 @@ def spotting_to_lines(raw: str) -> list[OCRLine]:
             y = locs[1:8:2]
             lines.append(OCRLine(text, [[x[i], y[i]] for i in range(4)], 1.0, model="paddleocr-vl"))
     return lines
+
+
+def fill_missing(rules: Receipt, vlm: Receipt) -> Receipt:
+    """Hybrid: keep every field the rules found; take the VLM's value only where the rules found
+    nothing (empty name, no ID, no date, total 0, no items...). Rules first because on dev they
+    are right more often wherever they answer at all."""
+    r = rules.model_copy()
+    for f in ("merchant_name", "merchant_tax_id", "receipt_number", "date", "time", "tax", "payment_method"):
+        if getattr(r, f) in (None, "") and getattr(vlm, f) not in (None, ""):
+            setattr(r, f, getattr(vlm, f))
+    if not r.total and vlm.total:
+        r.total = vlm.total
+    if not r.items and vlm.items:
+        r.items = vlm.items
+    if (r.fiscal is None or not r.fiscal.fiscal_sign) and vlm.fiscal and vlm.fiscal.fiscal_sign:
+        r.fiscal = FiscalInfo(fiscal_module=r.fiscal.fiscal_module if r.fiscal else None,
+                              fiscal_sign=vlm.fiscal.fiscal_sign)
+    return r

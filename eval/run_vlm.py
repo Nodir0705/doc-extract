@@ -70,12 +70,12 @@ def to_receipt(task: str, raw: str):
 
 def score(args) -> None:
     from engines.extract_rules import extract
-    from engines.vlm import MODELS, cache_path
+    from engines.vlm import MODELS, cache_path, fill_missing
     from eval.field_metrics import compare
     cls = MODELS[args.model]
     engine = _ppocr()
     for s in args.sets:
-        sums = {"rules": defaultdict(float), "vlm": defaultdict(float)}
+        sums = {"rules": defaultdict(float), "vlm": defaultdict(float), "hybrid": defaultdict(float)}
         counts, missing, latency, per = defaultdict(int), 0, [], []
         only = {"rules": defaultdict(int), "vlm": defaultdict(int)}      # paired: right for one engine only
         for image, gold, rid in images(s):
@@ -87,10 +87,12 @@ def score(args) -> None:
             d = json.loads(path.read_text(encoding="utf-8"))
             latency.append(d["latency_ms"])
             pred = to_receipt(args.task, d["raw"])
-            sr, sv = compare(extract(ocr.lines), gold), compare(pred, gold)
+            rules = extract(ocr.lines)
+            sr, sv, sh = compare(rules, gold), compare(pred, gold), compare(fill_missing(rules, pred), gold)
             for f in sv:
                 sums["rules"][f] += sr[f]
                 sums["vlm"][f] += sv[f]
+                sums["hybrid"][f] += sh[f]
                 counts[f] += 1
                 if f != "items_f1" and sr[f] != sv[f]:
                     only["rules" if sr[f] > sv[f] else "vlm"][f] += 1
@@ -100,11 +102,12 @@ def score(args) -> None:
         done = len(latency)
         print(f"[{s}] {cls.name} {args.task}: {done} scored, {missing} not generated yet, "
               f"{sum(latency) / max(1, done) / 1000:.1f} s/receipt")
-        print(f"    {'field':<15} {'rules (same images)':>22} {'VLM':>18}   only-rules only-VLM  McNemar p")
+        print(f"    {'field':<15} {'n':>4} {'rules':>7} {'VLM':>7} {'rules+VLM':>10}   only-rules only-VLM  McNemar p")
         for f in FIELDS:
             if counts[f]:
-                r, v, n = sums["rules"][f], sums["vlm"][f], counts[f]
-                line = f"    {f:<15} {r:7.1f} / {n:<4}= {r / n:6.1%}  {v:7.1f} / {n:<4}= {v / n:6.1%}"
+                n = counts[f]
+                r, v, h = (sums[k][f] / n for k in ("rules", "vlm", "hybrid"))
+                line = f"    {f:<15} {n:4d} {r:7.1%} {v:7.1%} {h:10.1%}"
                 if f != "items_f1":
                     b, c = only["rules"][f], only["vlm"][f]
                     line += f"   {b:10d} {c:8d}  {mcnemar(b, c):9.3f}"
