@@ -68,12 +68,12 @@ def to_receipt(task: str, raw: str):
     return extract(spotting_to_lines(raw) if task == "spotting" else text_to_lines(raw))
 
 
-def _rules_at(ref: str | None):
-    """extract() of the current rules, or of the rules at a git commit. Sealed sets must be scored
-    with the FROZEN rules of their last measurement, never with rules of a round in progress."""
+def _rules_module(ref: str | None):
+    """The current rules module, or the rules at a git commit. Sealed sets must be scored with
+    the FROZEN rules of their last measurement, never with rules of a round in progress."""
     if not ref:
-        from engines.extract_rules import extract
-        return extract
+        import engines.extract_rules as mod
+        return mod
     import subprocess
     import types
     src = subprocess.run(["git", "show", f"{ref}:engines/extract_rules.py"], capture_output=True, text=True,
@@ -81,7 +81,11 @@ def _rules_at(ref: str | None):
     mod = types.ModuleType(f"extract_rules_{ref}")
     mod.__file__ = f"<{ref}:engines/extract_rules.py>"
     exec(compile(src, mod.__file__, "exec"), mod.__dict__)
-    return mod.extract
+    return mod
+
+
+def _rules_at(ref: str | None):
+    return _rules_module(ref).extract
 
 
 def score(args) -> None:
@@ -89,11 +93,13 @@ def score(args) -> None:
     from eval.field_metrics import compare
     if set(args.sets) & SEALED and not args.rules_ref:
         raise SystemExit("sealed sets need --rules-ref <commit of the last sealed measurement of the rules>")
-    extract = _rules_at(args.rules_ref)
+    rm = _rules_module(args.rules_ref)
+    extract = rm.extract
+    from engines.hybrid import combine
     cls = MODELS[args.model]
     engine = _ppocr()
     for s in args.sets:
-        sums = {"rules": defaultdict(float), "vlm": defaultdict(float), "hybrid": defaultdict(float)}
+        sums = {k: defaultdict(float) for k in ("rules", "vlm", "hybrid", "combine")}
         counts, missing, latency, per = defaultdict(int), 0, [], []
         only = {"rules": defaultdict(int), "vlm": defaultdict(int)}      # paired: right for one engine only
         for image, gold, rid in images(s):
@@ -107,10 +113,15 @@ def score(args) -> None:
             pred = to_receipt(args.task, d["raw"])
             rules = extract(ocr.lines)
             sr, sv, sh = compare(rules, gold), compare(pred, gold), compare(fill_missing(rules, pred), gold)
+            # the combined system is scored on a sealed set only on request (--combine), once its
+            # design is frozen on dev; otherwise its column stays empty there
+            show_combine = s not in SEALED or args.combine
+            sc = compare(combine(rules, pred, ocr.lines, rm), gold) if show_combine else {}
             for f in sv:
                 sums["rules"][f] += sr[f]
                 sums["vlm"][f] += sv[f]
                 sums["hybrid"][f] += sh[f]
+                sums["combine"][f] += sc.get(f, 0)
                 counts[f] += 1
                 if f != "items_f1" and sr[f] != sv[f]:
                     only["rules" if sr[f] > sv[f] else "vlm"][f] += 1
@@ -120,12 +131,14 @@ def score(args) -> None:
         done = len(latency)
         print(f"[{s}] {cls.name} {args.task}: {done} scored, {missing} not generated yet, "
               f"{sum(latency) / max(1, done) / 1000:.1f} s/receipt")
-        print(f"    {'field':<15} {'n':>4} {'rules':>7} {'VLM':>7} {'rules+VLM':>10}   only-rules only-VLM  McNemar p")
+        print(f"    {'field':<15} {'n':>4} {'rules':>7} {'VLM':>7} {'fallback':>9} {'combine':>8}"
+              f"   only-rules only-VLM  McNemar p")
         for f in FIELDS:
             if counts[f]:
                 n = counts[f]
-                r, v, h = (sums[k][f] / n for k in ("rules", "vlm", "hybrid"))
-                line = f"    {f:<15} {n:4d} {r:7.1%} {v:7.1%} {h:10.1%}"
+                r, v, h, c = (sums[k][f] / n for k in ("rules", "vlm", "hybrid", "combine"))
+                cs = f"{c:8.1%}" if (s not in SEALED or args.combine) else f"{'-':>8}"
+                line = f"    {f:<15} {n:4d} {r:7.1%} {v:7.1%} {h:9.1%} {cs}"
                 if f != "items_f1":
                     b, c = only["rules"][f], only["vlm"][f]
                     line += f"   {b:10d} {c:8d}  {mcnemar(b, c):9.3f}"
@@ -157,6 +170,7 @@ def main() -> None:
     p.add_argument("--max-mp", type=float, default=1.00352, help="downscale photos to this many megapixels")
     p.add_argument("--dump", action="store_true", help="score: save per-receipt predictions (dev sets only)")
     p.add_argument("--rules-ref", help="score: compare with the rules at this commit (required for sealed sets)")
+    p.add_argument("--combine", action="store_true", help="score: also score engines.hybrid.combine on sealed sets")
     args = p.parse_args()
     gen(args) if args.mode == "gen" else score(args)
 
