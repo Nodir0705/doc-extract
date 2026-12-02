@@ -330,3 +330,10 @@ def test_bare_chek_label_takes_the_drifted_number():
                 "Savdo raqami | 12345678901234 | 22028", "Savdo")
     assert r.receipt_number == "22028"
     assert receipt("Sana | 03.11.2026 17:16", "Chek", "Operatsiya raqami | 21134").receipt_number is None
+
+
+def test_masked_card_number_is_not_a_payment_or_an_item():
+    r = receipt("1.000 Kg X 24 000.00 | 24 000.00", "Jami | 24 000.00", "Naqd | 0.00", "Naqdsiz | 24 000.00",
+                "Karta | 860012******3456", "Turi | UZCARD")
+    assert r.payment_method.value == "card"
+    assert [i.total_price for i in r.items] == [Decimal("24000")]

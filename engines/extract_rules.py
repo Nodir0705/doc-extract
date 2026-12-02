@@ -591,11 +591,15 @@ def _strip_title(text: str) -> str:
 
 
 
+_MASKED = re.compile(r"\d\s*[*xX•]{3,}\s*\d|\*\*")       # a masked card number, never an amount
+
+
 def _paid(rows: list[Row]) -> dict[str, Decimal]:
     """Largest amount on a card-payment row and on a cash-payment row (0 if none)."""
     paid = {"card": Decimal(0), "cash": Decimal(0)}
     for row in rows:
-        values = amounts_in(row.text)
+        text = " ".join(c.text for c in row.cells if not _MASKED.search(c.text))   # "860012******3456": a card
+        values = amounts_in(text)
         if not values or values[-1] <= 0 or _has(row.text, ("qaytim", "сдача", "change", "остаток")):
             continue
         if _has(row.text, CARD_WORDS):
@@ -716,6 +720,8 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
     items, used = [], set()
     for i, row in enumerate(rows[:total_row]):
         for c, cell in enumerate(row.cells):
+            if _MASKED.search(cell.text):                    # "<card> 48**2" is no "48 x 2"
+                continue
             r = PRICE_QTY_TOTAL.search(cell.text)
             if r and parse_amount(r["total"]) is not None:
                 name = _find_name(rows, i, used, window=2)
