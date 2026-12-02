@@ -360,3 +360,13 @@ def test_total_word_misread_by_one_letter():
     r = receipt("Item 2 | SubTotal Incl GST | 41.20", "Tota | 41.20", "Cash | 512.00", "Change | 470.80")
     assert r.total == Decimal("41.20")
     assert receipt("SUBTOTAL | 56.364", "PB1 | 5,636", "OTAL | 62.000", "CASH | 100,000").total == Decimal("62000")
+
+
+def test_shop_name_wrapped_over_two_rows():
+    r = receipt("HOME MASTER HARDWARE &", "ELECTRICAL", "NO.113G & 115G, JALAN GETIA GEMEILANG",
+                "Company Reg No. :SA03711551-P")
+    assert r.merchant_name == "HOME MASTER HARDWARE & ELECTRICAL"
+    r = receipt("LIAN CHI PU TIAN VEGETARIAN", "RESTAURANT SDN BHD", "1095514-X", "54,JALAN SS23/11.")
+    assert r.merchant_name == "LIAN CHI PU TIAN VEGETARIAN RESTAURANT SDN BHD"
+    r = receipt("PREMIO", "PREMIO STATIONERY SDN BHD", "(Co. No.: 123769-W)")
+    assert r.merchant_name == "PREMIO STATIONERY SDN BHD"

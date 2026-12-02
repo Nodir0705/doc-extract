@@ -558,13 +558,41 @@ def _legal_name(text: str) -> str | None:
     return None
 
 
+# A name wrapped onto two rows: "LIAN CHI PU TIAN VEGETARIAN / RESTAURANT SDN BHD" (only a generic
+# business noun before the suffix) or "HOME MASTER HARDWARE & / ELECTRICAL" (ends in a connector).
+GENERIC_NOUNS = ("restaurant", "trading", "enterprise", "enterprises", "hardware", "electrical", "services",
+                 "marketing", "industries", "holdings", "pharmacy", "bakery", "store", "stores", "foods")
+CONNECTOR_END = re.compile(r"(?:&|\+|\band|\bva|\bи)\s*$", re.I)
+
+
+def _name_like(row: Row) -> bool:
+    t = row.text
+    return sum(ch.isalpha() for ch in t) >= 2 and sum(ch.isdigit() for ch in t) <= 2 \
+        and not _has(t, HEADER_WORDS + TOTAL_WORDS) and not any(_legal_name(c.text) for c in row.cells)
+
+
+def _join_wrapped(name: str, rows: list[Row], i: int, suffix_cut: bool) -> str:
+    if CONNECTOR_END.search(name) and i + 1 < len(rows) and _name_like(rows[i + 1]):
+        return f"{name} {rows[i + 1].text.strip()}"
+    if suffix_cut and i > 0:
+        m = LEGAL_SUFFIX.search(name)
+        before = re.findall(r"[^\W\d_]+", name[:m.start()].lower()) if m else ["x", "x"]
+        prev = rows[i - 1]
+        if (not before or (len(before) == 1 and before[0] in GENERIC_NOUNS)) and _name_like(prev) \
+                and prev.text.upper() == prev.text:
+            return f"{prev.text.strip()} {name}"
+    return name
+
+
 def _legal(rows: list[Row]) -> str | None:
-    for row in rows[:8]:
+    for i, row in enumerate(rows[:8]):
         for cell in row.cells:
             name = _legal_name(cell.text)
             if name:
                 # a bare marker cell ("MCHJ | \"ABC\""): the name is in the other cells of the row
-                return name if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) >= 3 else row.text.strip()
+                if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) < 3:
+                    return row.text.strip()
+                return _join_wrapped(name, rows, i, suffix_cut=not LEGAL_PREFIX.search(name))
     for i, row in enumerate(rows):                       # "Owned by / Dommal Food Services Sdn Bhd"
         m = OWNED_BY.search(row.text)
         if m:
@@ -581,7 +609,7 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
     If no legal row exists, the brand stands in for the legal name (synthetic receipts print one name)."""
     legal = _legal(rows)
     brand = None
-    for row in rows[:8]:
+    for i, row in enumerate(rows[:8]):
         t = _strip_title(row.text)
         if sum(ch.isalpha() for ch in t) < 2 or _has(t, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS) \
                 or any(_legal_name(c.text) for c in row.cells):
@@ -590,7 +618,7 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
             continue
         if sum(ch.isdigit() for ch in t) >= 5 or re.search(r"\d[.,]\d{2}(?!\d)", t):   # IDs, amounts
             continue
-        brand = t
+        brand = _join_wrapped(t, rows, i, suffix_cut=False)
         break
     return legal or brand or "", brand
 
