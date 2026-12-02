@@ -370,3 +370,12 @@ def test_shop_name_wrapped_over_two_rows():
     assert r.merchant_name == "LIAN CHI PU TIAN VEGETARIAN RESTAURANT SDN BHD"
     r = receipt("PREMIO", "PREMIO STATIONERY SDN BHD", "(Co. No.: 123769-W)")
     assert r.merchant_name == "PREMIO STATIONERY SDN BHD"
+
+
+def test_due_and_payable_are_total_words():
+    r = receipt("201026 SCONE - M | 7.50 | 0 | 7.50 S", "Rounding Adj | 0.00", "Due | 7.50", "Change | 12.50",
+                "(Total Included 6ST & 6% : 0.42)")
+    assert r.total == Decimal("7.50")
+    r = receipt("Total : | 25.44", "Rounding Adjustment: | 0.01", "Amount To Be Paid : | 25.45",
+                "Cash Received : | 25.50", "Change : | 0.05")
+    assert r.total == Decimal("25.45")

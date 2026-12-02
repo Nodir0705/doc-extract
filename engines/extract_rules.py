@@ -118,12 +118,13 @@ def _after(text: str, words: tuple[str, ...]) -> str:
 # "jani", "jam1": the same word as OCR often misreads it (m<->n, i<->1)
 TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", "tolov qilish", "umumiy tolov",
                "jami", "jani", "jam1", "jam", "итого", "итог", "всего", "к оплате", "общий", "общая сумма",
-               "total", "grand total")
+               "total", "grand total", "due", "to be paid", "payable")
 VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
 NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "qaytim", "сдача", "change")
 # Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
 # not the amount paid (but "Sub Total" still ends the item region).
-NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs")
+NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs",
+                              "date")       # "Due Date: 12/05/2018"
 HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "check", "чек", "receipt",
                 "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
 NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
