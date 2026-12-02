@@ -314,9 +314,9 @@ the VLMs' training data; uzbek-fresh is only 5 receipts.
 | CORD test (95) | Total | 80.0% | **97.9%** (p<0.001) | 89.5% (p=0.035) | 83.2% |
 | | VAT (n=41) | 73.2% | 61.0% (p=0.30) | 75.6% (p=1.0) | **82.9%** |
 | | Items F1 | 67.2% | **84.8%** | 77.6% | 74.7% |
-| SROIE test (428) | Total | 80.6% | (running) | (running) | |
-| | Date | 95.8% | | | |
-| | Shop name | 74.1% | | | |
+| SROIE test (428) | Total | 80.6% | **90.7%** (p<0.001) | (running) | 81.3% |
+| | Date | 95.8% | **98.8%** (p=0.004) | | 97.9% |
+| | Shop name | 74.1% | 79.2% (p=0.09) | | 74.1% |
 | uzbek-fresh (5) | total / date | 5/5, 5/5 | 5/5, 5/5 | 4/5, 5/5 | 5/5, 5/5 |
 | | VAT / tax ID | 3/4, 2/4 | 2/4, 2/4 | 3/4, 2/4 | 3/4, **4/4** |
 | | receipt no. / fiscal sign | 4/5, 5/5 | 1/5, 4/5 | 4/5, 4/5 | 4/5, 5/5 |
