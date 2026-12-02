@@ -341,9 +341,35 @@ def _per_item_vat(rows: list[Row], cands: list[tuple[int, Decimal, bool]]) -> De
     return sum(vals)
 
 
+def _rate(text: str) -> Decimal | None:
+    m = re.search(r"(?<![\d.,])(\d{1,2}(?:[.,]\d{1,2})?)\s*%", text)
+    r = Decimal(m[1].replace(",", ".")) if m else None
+    return r if r and 0 < r <= 30 else None
+
+
+def _rate_check(rows: list[Row], i: int, v: Decimal | None, total: Decimal | None) -> Decimal | None:
+    """Row i prints a VAT rate r%. Whether prices include VAT (UZ 12%) or tax is added on top (10%),
+    VAT = total * r / (100 + r). If v disagrees, the printed amount nearest that value within
+    8 rows wins ("Sh. J. QQS: 12% | 88000.00" takes 9428.57 from the row above); else v stays
+    (mixed-rate receipts legitimately have less VAT)."""
+    r = _rate(rows[i].text)
+    if not total or not r:
+        return v
+    e = total * r / (100 + r)
+    tol = max(e * Decimal("0.005"), Decimal("0.02"))
+    if v is not None and abs(v - e) <= tol:
+        return v
+    for j in sorted(range(i - 8, i + 9), key=lambda k: abs(k - i)):
+        if 0 <= j < len(rows):
+            hit = next((a for a in amounts_in(rows[j].text) if abs(a - e) <= tol), None)
+            if hit is not None:
+                return hit
+    return v
+
+
 def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decimal | None:
-    total_vat, last = None, None
-    values, markers, cands = [], 0, []
+    total_vat, last, total_vat_i, last_i = None, None, None, None
+    values, markers, cands, rate_rows = [], 0, [], []
     for i, row in enumerate(rows):
         if not _is_vat_row(row.text):
             continue
@@ -355,14 +381,19 @@ def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decim
             vals = amounts_in(nxt)
             v = vals[0] if vals else None
         if v is None:
+            if _rate(row.text):
+                rate_rows.append(i)                        # "10% Tax Included": a rate, no amount
             continue
         values.append(v)
         cands.append((i, v, "%" in row.text))
         if _has(row.text, ("jami", "итого", "всего", "total", "jam")) or i >= total_row:
-            total_vat = v                                  # the receipt-level VAT line
-        last = v
+            total_vat, total_vat_i = v, i                  # the receipt-level VAT line
+        last, last_i = v, i
     if total_vat is None and last is None:
-        return _tax_by_arithmetic(rows)
+        t = _tax_by_arithmetic(rows)
+        if t is None:
+            t = next((h for i in rate_rows if (h := _rate_check(rows, i, None, total)) is not None), None)
+        return t
     if total_vat is None and len(cands) > 1:
         return _per_item_vat(rows, cands)
     if total_vat is not None and total_vat > 0 and total:
@@ -375,7 +406,9 @@ def _vat(rows: list[Row], total_row: int, total: Decimal | None = None) -> Decim
         if markers and markers >= item_lines and not any(v > 0 for v in others) \
                 and total_vat < Decimal("0.005") * total:
             return Decimal(0)
-    return total_vat if total_vat is not None else last
+    if total_vat is not None:
+        return _rate_check(rows, total_vat_i, total_vat, total) if total_vat > 0 else total_vat
+    return _rate_check(rows, last_i, last, total) if last and last > 0 else last
 
 
 SALE_DATE_WORDS = ("chek vaqti", "vaqt", "sana", "дата", "время", "date")

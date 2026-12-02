@@ -390,3 +390,12 @@ def test_integer_glued_to_letters_is_not_money():
 def test_space_before_decimal_point():
     assert amounts_in("8 | TOTAL | 26 .50") == [Decimal("8"), Decimal("26.50")]
     assert receipt("Grand Total | RM8 .35", "Cash | RM10.50", "Change | RM2.15").total == Decimal("8.35")
+
+
+def test_vat_rate_consistency():
+    r = receipt("1 S-Ovaltine | 20,000 | 20,000", "PB1: | 1,818", "Subtotal: | 18,181", "Total: | 20,000",
+                "Cash: | 100,000", "CHANGE: | 80,000", "10% Tax Included")
+    assert r.tax == Decimal("1818")
+    r = receipt("ЧИЗБУРГЕР ЛАНЧ БОКС | 88000.00", "Umumiy to'lov: | 9428.57 | 88000.00",
+                "Sh. J. QQS: 12% | 88000.00", "BANKCARD | 88000.00")
+    assert r.tax == Decimal("9428.57")
