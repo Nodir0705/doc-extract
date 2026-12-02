@@ -19,6 +19,8 @@ from engines.vlm import fill_missing
 from schemas.documents import Receipt
 
 TIE_WINNER = "rules"          # chosen on dev
+ITEMS_PREFER = "rules"        # chosen on dev: "rules" = the rules' list unless only the VLM's adds up;
+                              # "vlm" = the VLM's list whenever it adds up to the total
 
 
 def _items_sum(r: Receipt) -> Decimal | None:
@@ -50,6 +52,7 @@ def combine(rules: Receipt, vlm: Receipt, lines, rm) -> Receipt:
         ev = total_evidence(vlm.total, rows, rm, (rules, vlm))
         if ev > er or (ev == er and TIE_WINNER == "vlm"):
             out.total = vlm.total
-    if not _close(_items_sum(out), out.total) and _close(_items_sum(vlm), out.total):
+    vlm_adds_up = _close(_items_sum(vlm), out.total)
+    if vlm_adds_up and (ITEMS_PREFER == "vlm" or not _close(_items_sum(out), out.total)):
         out.items = vlm.items
     return out
