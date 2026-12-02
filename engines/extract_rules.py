@@ -124,7 +124,7 @@ NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items"
 # Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
 # not the amount paid (but "Sub Total" still ends the item region).
 NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs")
-HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "чек", "receipt",
+HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "check", "чек", "receipt",
                 "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
 NOISE_WORDS = VAT_WORDS + ("mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
                            "terminal", "karta", "naqd", "naqdsiz", "uzcard", "humo", "visa", "savdo", "bank",
@@ -717,7 +717,7 @@ def _clean_name(text: str) -> str:
 
 
 def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> list[LineItem]:
-    items, used = [], set()
+    items, used, compact = [], set(), set()
     for i, row in enumerate(rows[:total_row]):
         for c, cell in enumerate(row.cells):
             if _MASKED.search(cell.text):                    # "<card> 48**2" is no "48 x 2"
@@ -767,15 +767,34 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
             continue
         if row.cells[-1].text.strip().startswith("+"):          # "+8800.00": combo surcharge, not an item
             continue
+        if not _money_cell(row.cells[-1].text):
+            continue
         vals = amounts_in(row.cells[-1].text)
         if len(vals) != 1 or vals[0] <= 0 or (ceiling and vals[0] > ceiling):
             continue
         parts = _compact_parts([c.text for c in row.cells[:-1]], vals[0])
-        if parts is None or not _is_name_text(parts[0]):
+        if parts is None or not _is_name_text(parts[0]) or re.search(r"\d{6}", parts[0]):
             continue
         name, qty, unit = parts
         items.append(LineItem(name=_clean_name(name), quantity=qty, unit_price=unit, total_price=vals[0]))
+        compact.add(len(items) - 1)
+    # A compact "item" that just repeats the total ("Naqdsiz | 60 000.00", "TO'LOV UCHUN: | 29 980,00")
+    # next to real item lines is a payment or summary row.
+    if total and any(i not in compact and it.total_price > 0 for i, it in enumerate(items)):
+        items = [it for i, it in enumerate(items)
+                 if i not in compact or abs(it.total_price - total) > total * Decimal("0.005")]
     return items
+
+
+CURRENCY = re.compile(r"(?i)(?<![^\W\d_])(?:rp|rm|idr|uzs|usd|so['’`]?m|s0['’`]?m|сум|руб)(?![^\W\d_])\.?|[$€£=]")
+
+
+def _money_cell(text: str) -> bool:
+    """A clean price cell: one amount, maybe a currency or a 1-2 letter tax code ("9.00 SR"); not
+    an address ("130-uy"), a code ("AIP:0060", "0006") or a discount ("-7,800")."""
+    t = re.sub(r"\s[A-Z]{1,2}$", "", CURRENCY.sub(" ", text).strip())
+    return (not re.search(r"[^\W\d_]", t) and len(amounts_in(t)) == 1 and not t.startswith("-")
+            and not any(re.match(r"0\d", tok) for tok in _NUMBER.findall(t)))
 
 
 # The item region ends at the first total or subtotal CELL after the first item line (so a card

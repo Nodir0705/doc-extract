@@ -337,3 +337,11 @@ def test_masked_card_number_is_not_a_payment_or_an_item():
                 "Karta | 860012******3456", "Turi | UZCARD")
     assert r.payment_method.value == "card"
     assert [i.total_price for i in r.items] == [Decimal("24000")]
+
+
+def test_compact_items_need_a_clean_money_cell():
+    r = receipt("1 Keks pishiriq", "1.000 Kg X 32 000.00 | Narx | 32 000.00", "QQS s1Z | 0",
+                "Naqdsiz | 32 000.00", "Avtorizatsiya kodi | 735142", "TVR:0000000000 | AIP:0060", "Jami | 32 000.00")
+    assert [(i.name, i.total_price) for i in r.items] == [("Keks pishiriq", Decimal("32000"))]
+    r = receipt("anzil | Farg ona shahar, 64.", "Barkaol MFY Yangi asr | ko'chas1 130-uy", "Jami | 5 000.00")
+    assert r.items == []
