@@ -24,7 +24,8 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Page orientation, deskewed row grouping, rule-based field extraction | ✅ round 1 done |
 | Measurement: text CER, field accuracy, dev scoreboard (+ per-receipt diff), sealed tests | ✅ done |
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
-| Round 2 rules | 🚧 dev only, sealed tests not measured: [Round 2](#round-2-dev-only-sealed-tests-not-measured) |
+| Round 2 rules | ✅ measured once on the sealed tests (small gains, no field dropped): [Round 2](#round-2-results-2026-12-03) |
+| Round 3: fiscal QR code, Russian receipts | 🚧 dev: [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts) |
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
@@ -65,21 +66,25 @@ r38, r39, r40). They were never used to write rules, so they are a small sealed 
 Latin + Cyrillic: macOS uses Arial Unicode automatically; on Linux install `fonts-noto-cjk`;
 anywhere else set `DOC_FONT=/path/to/font.ttf`.
 
-**Check your setup matches.** The dev scoreboard at the head of branch `round1` (round 1 +
-round 2 so far, measured on a Linux PC) should print approximately (±2 receipts from
+**Check your setup matches.** The dev scoreboard at the head of branch `round1` (rounds 1-2 +
+round 3 so far, measured on a Linux PC) should print approximately (±2 receipts from
 different CPUs / ONNX builds; the synthetic set also depends on the font):
 
-| Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) |
-|---|---|---|---|---|
-| Total | 97.2% | 94.3% | 96.9% | 97.8% |
-| Date | 97.2% | 97.9% | — | 93.3% |
-| VAT | 95.8% | — | 76.1% | 96.0% |
-| Tax ID | 81.7% | — | — | 91.8% |
-| Receipt number (fiscal) | 93.1% | — | — | — |
-| Fiscal sign | 93.1% | — | — | — |
-| Payment method | 97.0% | — | — | — |
-| Shop legal name | 50.0% | 95.8% | — | 97.8% |
-| Items F1 | 83.3% | — | 81.2% | 95.6% |
+| Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) | Russian dev (143) |
+|---|---|---|---|---|---|
+| Total | 97.2% | 94.3% | 96.9% | 97.8% | 88.8% |
+| Date | 100.0% | 97.9% | — | 93.3% | 93.5% |
+| VAT | 95.8% | — | 76.1% | 96.0% | — |
+| Tax ID | 81.7% | — | — | 95.9% | 39.2% |
+| Receipt number (fiscal) | 100.0% | — | — | — | — |
+| Fiscal sign | 94.4% | — | — | — | — |
+| Payment method | 97.0% | — | — | — | — |
+| Shop legal name | 51.6% | 95.8% | — | 97.8% | 78.7% |
+| Items F1 | 83.3% | — | 81.2% | 95.6% | 51.7% |
+
+The Russian set needs `python scripts/download_external.py cdek` and
+`python -m eval.warm_cache --sets cdek-val` (the QR stage needs no download: `zxing-cpp` is a
+project dependency).
 
 ---
 
@@ -137,6 +142,8 @@ measured once before and once after an optimization round, and both numbers are 
 | **SROIE test (428 receipts / 113 shops)** | **sealed test** | no shop appears in both halves |
 | **CORD test (95 receipts)** | **sealed test** | official CORD split |
 | **Uzbek fresh (5 receipts: h15, h16, r38, r39, r40)** | **sealed test** | added upstream after the rules were written |
+| Russian dev (cdek-ocr-ru val, 143 receipts) | dev (from round 3) | dataset author's split |
+| **Russian test (cdek-ocr-ru test, 144 receipts)** | **sealed test** (from round 3) | dataset author's split |
 
 Splitting SROIE by receipt id leaked: 508 of 711 receipts came from shops in both halves.
 Known mild contaminations: CORD test was used while building its loader; SROIE date
@@ -170,18 +177,19 @@ uv run python -m eval.warm_cache --workers 3 --threads 2        # after an engin
 uv run python -m eval.scoreboard --compare baseline --diff      # deltas per dev set + every receipt that flipped
 uv run python -m eval.scoreboard --save <name>                  # snapshot to compare later changes with
 uv run python -m eval.dump_failures --data sroie --fields total date merchant_name   # dev failures only
-uv run python -m eval.run_field_eval --data uzbek               # per-split table (also: sroie --split dev, cord-val, synth)
+uv run python -m eval.run_field_eval --data uzbek               # per-split table (also: sroie --split dev, cord-val, synth, cdek-val)
 uv run python -m eval.run_text_eval --recs v6 cyrillic          # recognizer CER on synthetic
 # VLMs: generate on a GPU in a separate venv (torch + transformers 5.17), score on the CPU:
 <vlm-venv>/bin/python -m eval.run_vlm gen --model xiaomi --task kie4 --max-mp 2.5 --sets uzbek --vram-gb 3
 <vlm-venv>/bin/python -m eval.run_vlm gen --model paddle --task spotting --max-mp 1.605632 --sets uzbek
-uv run python -m eval.run_vlm score --model xiaomi --task kie4 --max-mp 2.5 --sets uzbek cord-val sroie-dev
+uv run python -m eval.run_vlm score --model xiaomi --task kie4 --max-mp 2.5 --sets uzbek cord-val sroie-dev [--qr]
 uv run python -m eval.run_vlm score ... --sets sroie-test cord uzbek-fresh --rules-ref 3814e80 [--combine]
 # Sealed test, ONCE at the end of a round (aggregates only; delete per-receipt files after):
-uv run python -m eval.warm_cache --sets sroie-test cord uzbek-fresh
+uv run python -m eval.warm_cache --sets sroie-test cord uzbek-fresh cdek
 uv run python -m eval.run_field_eval --data sroie --split test
 uv run python -m eval.run_field_eval --data cord
 uv run python -m eval.run_field_eval --data uzbek-fresh
+uv run python -m eval.run_field_eval --data cdek
 ```
 
 ---
@@ -231,13 +239,12 @@ masked card numbers are never amounts.
 
 ---
 
-## Round 2 (dev only, sealed tests not measured)
+## Round 2 results (2026-12-03)
 
-Started right after the round-1 sealed measurement, same protocol. The rules of round 2 were
-**not** measured on the sealed tests, with one exception: by a scoring bug, the first sealed
+Started right after the round-1 sealed measurement, same protocol. Before its own sealed
+measurement, round 2 was exposed to the sealed sets once: by a scoring bug, the first sealed
 scores of "PaddleOCR-VL + rules" ran the PaddleOCR-VL text through the round-2 rules (aggregates
-only; corrected below; no rule changed afterwards). The decision to spend the sealed sets on
-round 2 is left open. Dev, round-1 end → now (receipts):
+only; corrected below; no rule changed afterwards). Dev, round-1 end → round-2 end (receipts):
 
 | Change | Dev effect |
 |---|---|
@@ -256,6 +263,72 @@ Net: SROIE total 91.9 → 94.3%, shop name 93.6 → 95.8%; VAT Uzbek 94.4 → 95
 Disclosure: before a guard was added, the VLM scoring script once printed a rules column for
 the 5 uzbek-fresh receipts with round-2 rules; the numbers were identical to round 1.
 `eval/run_vlm.py` now refuses sealed sets without `--rules-ref` (the frozen commit).
+
+**Sealed test, round 1 → round 2**, measured once, on the same PC, with the same OCR cache (no
+OCR-engine file changed between the two commits). Round 1 = commit `3814e80`, round 2 = commit
+`0873a93`. The receipts that flipped are counted on the same receipts (exact McNemar p):
+
+| Field | SROIE test (428) | CORD test (95) |
+|---|---|---|
+| Total | 80.6 → **81.1%** (3 fixed, 1 broken; p=0.63) | 80.0 → **82.1%** (2 fixed, 0 broken; p=0.50) |
+| Date | 95.8 → 95.8% (no change) | — |
+| Shop name | 74.1 → **75.2%** (5 fixed, 0 broken; p=0.06) | — |
+| VAT | — | 73.2 → 73.2% (no change, n=41) |
+| Items F1 | — | 67.2 → **71.6%** |
+
+uzbek-fresh (5 receipts): no field changed. No sealed field dropped, but every gain is within
+noise on its own. The dev gains carried over only partly: SROIE total +2.4 points on dev vs
++0.5 on test, shop name +2.2 vs +1.1; CORD items +2.3 vs +4.4.
+
+The same sealed sitting with the round-2 rules in the VLM columns (`--rules-ref 0873a93
+--combine`): PaddleOCR-VL + rules, total SROIE 83.2 → 83.4%, CORD 88.4 → 89.5%, CORD items
+74.1 → 77.6%; rules + Xiaomi by evidence, total SROIE 84.6 → 84.6%, CORD 91.6 → 92.6%, CORD
+items 80.5 → 83.8%. Xiaomi-OCR-0 alone does not use rules and is unchanged.
+
+---
+
+## Round 3 (dev): fiscal QR code and Russian receipts
+
+Started on 2026-12-03 right after the round-2 sealed measurement, same protocol. Dev only: the
+round-3 rules have not been measured on any sealed set.
+
+**Fresh Uzbek receipts from the web: too few found.** No public Uzbek receipt dataset exists
+(Hugging Face, Kaggle, Roboflow Universe, Wikimedia Commons and GitHub searched). Uzbek news
+and travel pages mostly show stock photos. About 30 pages gave 1-2 whole, legible fiscal
+receipts, too few for a test set, so none was built and uzbek-fresh stays at 5 receipts.
+15-20 fresh Uzbek receipts still need people in Uzbekistan to photograph them.
+
+**New: real Russian receipts.** [cdek-ocr-ru](https://huggingface.co/datasets/cdek-ocr/receipt-ocr-ru)
+(MIT) has real photos labelled with seller, INN, date, total and items (no fiscal fields, VAT or
+payment). Its val split (143 receipts) is now Russian dev and its test split (144) a new sealed
+set. No rule had been written on Russian receipts, so it measures how the rules generalize.
+Sealed baseline, measured once with the round-2 rules: total 87%, date 89%, INN 0%, seller 14%,
+items F1 45%.
+
+**What production systems do** (survey with sources: [docs/research-2026-12-03.md](docs/research-2026-12-03.md)):
+- Uzbek receipt apps read the fiscal QR code instead of the printed text.
+- Commercial receipt APIs return a per-field confidence and send low scores to human review.
+- They match the merchant against a vendor database.
+- LMDX-style extraction keeps a model's value only if it appears in the OCR text.
+
+Changes, one commit each (dev receipts that flipped):
+
+| Change | Dev effect |
+|---|---|
+| **Fiscal QR code** (`engines/fiscal_qr.py`): zxing-cpp decodes the `ofd.soliq.uz/check?t=&r=&c=&s=` link (fiscal module, receipt number, date-time, fiscal sign); decoded fields replace the printed-text reading | Uzbek: 32 of 72 photos decode, all 32 agree with the labels. Receipt number 93.1 → **100%** (+5), date 97.2 → **100%** (+2), fiscal sign 93.1 → 94.4% (+1) |
+| Russian INN: 10 or 12 digits with correct check digits; OCR's "MHH" for "ИНН" is a label | Russian INN 0 → 39.2% (+51); synthetic tax ID 91.8 → 95.9% (+3) |
+| Russian legal forms (АО, ПАО, ЗАО, ...; "000" read for "ООО"); a seller printed below the register header | Russian seller 18.4 → 78.7% (+87 / −2); Uzbek shop name +1 |
+| "17.10.25_11:21": an underscore between date and time | Russian date 92.0 → 93.5% (+2) |
+| Dot leaders before an amount ("ИТОГ: ..39.99"); "НТОГ" read for "ИТОГ" | Russian total 81.1 → 88.8% (+13 / −2), items F1 45.6 → 51.7% |
+
+No other dev set changed. Tried and dropped:
+- "баланс" (a loyalty-points date) as a non-sale date word: 0 fixed, 2 broken.
+- OpenCV's WeChat QR detector: 35 of 72 decoded, vs 32 for zxing, at 5 s vs 0.1 s per photo.
+
+**QR code + VLM, Uzbek dev** (`run_vlm score --qr`):
+- With the QR fields, Xiaomi-OCR-0's receipt number rises from 29.2 to 58.3% and its fiscal sign from 65.3 to 80.6%.
+- The evidence hybrid reaches 100% on total, date and receipt number, and 94.4% on fiscal sign.
+- The QR link carries no total, VAT, tax ID or items. Uzbek apps fetch those from the soliq.uz check page. This project stays offline and sends no receipt data anywhere.
 
 ---
 
@@ -373,16 +446,23 @@ validation, SROIE dev: totals 100 / 98.0 / 97.5% vs rules 97.2 / 96.9 / 94.3% an
 In priority order. Keep the protocol: one change at a time, measure with the scoreboard,
 keep it only if dev improves and no dev set regresses by more than one receipt.
 
-1. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs) as a truly
-   unseen Uzbek test set. The 5 uzbek-fresh receipts are far too few to rank the engines on
-   Uzbek, the question this project asks. This is the most valuable data the project can get.
-2. **Decide whether to close round 2** with one sealed measurement, or keep the sealed sets
-   for a bigger change (for example the hybrid below).
-3. **Hybrid tie policy on Uzbek.** With fresh Uzbek receipts, check whether ties should go to
-   the VLM (better on the English sealed sets) or the rules (better on Uzbek and SROIE dev),
-   and add a VAT-rate check to the total evidence.
-4. VLM speed: install `causal_conv1d` / `flash-linear-attention` or serve with vLLM.
-5. Fine-tune a small VLM on synthetic + real data; FastAPI service + Gradio demo.
+1. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs). The web
+   has almost none (round 3), so this needs people in Uzbekistan: any shop, whole receipt in
+   frame, QR code visible. The 5 uzbek-fresh receipts are far too few to rank the engines
+   on Uzbek, the question this project asks.
+2. **Close round 3** with one sealed measurement: SROIE test, CORD test, uzbek-fresh and the
+   Russian test. The Russian baseline is in [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts).
+3. **Russian dev:**
+   - INN on receipts where the label is not recognized (62 of 130);
+   - totals printed only on the payment row ("БЕЗНАЛИЧНЫМИ =785.00");
+   - items F1 (52%).
+4. **QR decode rate** (32 of 72 Uzbek photos): crop and upscale around the fiscal block.
+5. **Hybrid:**
+   - Tie policy on Uzbek, once fresh receipts exist.
+   - Keep a VLM value only if the OCR text contains it (LMDX-style grounding).
+   - A per-field confidence that sends unsure fields to review, as the commercial receipt APIs do.
+6. VLM speed (`causal_conv1d` / `flash-linear-attention`, or vLLM); fine-tune a small VLM on
+   synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
 name customers see; `receipt_number` = **fiscal** number (the one in the soliq.uz QR link).
@@ -397,6 +477,7 @@ name customers see; `receipt_number` = **fiscal** number (the one in the soliq.u
 | [Uzbek fiscal receipts](https://github.com/Adilov001/receipt-ocr) | uz-Latn, uz/ru mixed | 51 (163 photos) | **no license → private evaluation only, never redistribute** |
 | [CORD v2](https://huggingface.co/datasets/naver-clova-ix/cord-v2) | id/en | 100 val + 100 test | CC-BY-4.0 |
 | [SROIE](https://huggingface.co/datasets/Voxel51/scanned_receipts) | en (Malaysia) | 712 | CC-BY-4.0 |
+| [cdek-ocr-ru](https://huggingface.co/datasets/cdek-ocr/receipt-ocr-ru) | ru | 143 val + 144 test used (999 in all) | MIT; seller names include private persons: never copy values into code or docs |
 
 - `data/`, `models/` and `results/` are git-ignored. Never commit receipt images, OCR dumps
   or per-receipt results.
