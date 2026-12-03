@@ -1,5 +1,6 @@
 """Rule tests built from REAL rows seen on Uzbek receipts (see the error analysis)."""
 
+import datetime as dt
 from decimal import Decimal
 
 from engines.base import OCRLine
@@ -428,3 +429,24 @@ def test_shop_name_suffix_split_or_alone_and_boilerplate_skipped():
     assert r.merchant_name == "PAGOH REST AND SERVICE AREA"
     assert receipt("Cele | R", "MBB | 264100", "KEDAI PAPAN YEW CHUAN", "(0005583085-K)").merchant_name == \
         "KEDAI PAPAN YEW CHUAN"
+
+
+def test_russian_inn_check_digits_and_ocr_label():
+    from engines.extract_rules import _ru_inn
+    assert _ru_inn("1234567894") and _ru_inn("123456789047")           # made-up, valid check digits
+    assert not _ru_inn("1234567890") and not _ru_inn("123456789040")
+    # "ИНН" read as Latin "MHH"; the cash register number on the same row is not the INN
+    r = receipt("ООО \"РОМАШКА\"", "PH KKT 0000000000000000 MHH 1234567894", "ИТОГ | 100.00")
+    assert r.merchant_tax_id == "1234567894"
+    assert receipt("ИНН 1234567890", "ИТОГ | 100.00").merchant_tax_id is None   # wrong check digit
+
+
+def test_russian_legal_name_below_the_register_header():
+    rows = ["ОНЛАЙН-КАССА", "КАССОВЫЙ ЧЕК", "ПРИХОД", "Смена 12", "Кассир 1", "Хлеб | 50.00", "Молоко | 50.00",
+            "ИТОГ | 100.00", "000 \"РОМАШКА\"", "MHH 1234567894"]
+    assert receipt(*rows).merchant_name == "ООО \"РОМАШКА\""          # zeros read for "ООО" become "ООО"
+    assert receipt("АО \"ТОРГОВЫЙ ДОМ\"", "ИТОГ | 10.00").merchant_name == "АО \"ТОРГОВЫЙ ДОМ\""
+
+
+def test_date_joined_to_time_by_underscore():
+    assert receipt("АВТОМАТ: 0000000000000000 17.10.25_11:21", "ИТОГ | 10.00").date == dt.date(2025, 10, 17)

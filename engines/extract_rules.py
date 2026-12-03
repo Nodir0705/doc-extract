@@ -467,10 +467,11 @@ def _date_time(rows: list[Row]) -> tuple[dt.date | None, dt.time | None]:
         for row in rows:
             if _has(row.text, OTHER_DATE_WORDS):
                 continue
-            d = reader(row.text)
+            text = row.text.replace("_", " ")             # "17.10.25_11:21": some printers join date and time
+            d = reader(text)
             if not _in_range(d):
                 continue
-            tail = row.text.split(str(d.year), 1)[-1]
+            tail = text.split(str(d.year), 1)[-1]
             m = re.search(r"([01]?\d|2[0-3])[:.]([0-5]\d)(?:[:.]([0-5]\d))?(?!\d)", tail)
             t = dt.time(int(m[1]), int(m[2]), int(m[3] or 0)) if m else None
             found.append((_has(row.text, SALE_DATE_WORDS), d, t))
@@ -484,12 +485,28 @@ def _date_time(rows: list[Row]) -> tuple[dt.date | None, dt.time | None]:
     return best, next(t for _, d, t in pool if d == best)
 
 
+def _ru_inn(tok: str) -> bool:
+    """Russian INN check digits: 10 digits (company) or 12 digits (individual entrepreneur)."""
+    d = [int(c) for c in tok]
+    check = lambda w: sum(a * b for a, b in zip(w, d)) % 11 % 10              # noqa: E731
+    if len(d) == 10:
+        return check((2, 4, 10, 3, 5, 9, 4, 6, 8)) == d[9]
+    if len(d) == 12:
+        return check((7, 2, 4, 10, 3, 5, 9, 4, 6, 8)) == d[10] and check((3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8)) == d[11]
+    return False
+
+
 def _tax_id(rows: list[Row]) -> str | None:
+    """Uzbek STIR (9 digits) / PINFL (14), or a Russian INN (10 or 12) whose check digits are right."""
     for i, row in enumerate(rows):
-        if not _has(row.text, ("stir", "inn", "инн", "стир", "jshshr", "pinfl", "tax id", "tin")):
+        if not _has(row.text, ("stir", "inn", "инн", "стир", "jshshr", "pinfl", "tax id", "tin",
+                               "mhh", "nhh", "uhh", "ihh")):       # OCR reads the Cyrillic "ИНН" as Latin "MHH"
             continue
         for text in (row.text, rows[i + 1].text if i + 1 < len(rows) else ""):
             tokens = re.findall(r"\d+", text)
+            for tok in tokens:                             # "ИНН 7800000000 ККТ 000100012": the INN, not the KKT
+                if len(tok) in (10, 12) and _ru_inn(tok):
+                    return tok
             for tok in tokens:                             # "STIR: 201234567 NKM S/R: 10003547"
                 if len(tok) in (9, 14):
                     return tok
@@ -586,12 +603,15 @@ def _drifted_sign(rows: list[Row]) -> str | None:
 LEGAL_SUFFIX = re.compile(r"(?<![^\W\d_])(?:sdn\.?\s*bhd|s\s*/\s*b|sb(?=\s*\(\s*\d)|berhad|bhd|ltd|limited|llc|"
                           r"l\.l\.c\.|inc|corp(?:oration)?|plc|llp|pte|m\.?\s*ch\.?\s*j\.?|mchj|xk|aj|chp)(?![^\W\d_])",
                           re.I)
-LEGAL_PREFIX = re.compile(r"^\W*(?:ooo|ооо|ип|ip|yatt|xususiy|mchj|m\.?\s*ch\.?\s*j\.?|xk|aj|chp)(?![^\W\d_])", re.I)
+LEGAL_PREFIX = re.compile(r"^\W*(?:ooo|ооо|ип|ip|yatt|xususiy|mchj|m\.?\s*ch\.?\s*j\.?|xk|aj|chp|"
+                          r"пао|зао|оао|нао|ао|акционерное\s+общество|общество\s+с\s+ограниченной|"
+                          r"индивидуальный\s+предприниматель|000(?=\s*[\"«„]))(?![^\W\d_])", re.I)
+RU_ZEROS = re.compile(r"^(\W*)000(?=\s*[\"«„])")       # OCR reads Cyrillic "ООО" as zeros: 000 "ЛЕНТА"
 OWNED_BY = re.compile(r"(?:owned|operated|managed)\s+by|a\s+(?:member|subsidiary)\s+of", re.I)
 
 
 def _legal_name(text: str) -> str | None:
-    t = text.strip()
+    t = RU_ZEROS.sub(r"\1ООО", text.strip())
     if LEGAL_PREFIX.search(t):
         return t
     m = LEGAL_SUFFIX.search(t)
@@ -646,7 +666,17 @@ def _legal(rows: list[Row]) -> str | None:
                 name = _legal_name(text)
                 if name:
                     return name
-    return next((r.text.strip() for r in rows[:8] if _has(r.text, LEGAL_MARKERS)), None)
+    top = next((r.text.strip() for r in rows[:8] if _has(r.text, LEGAL_MARKERS)), None)
+    if top:
+        return top
+    # Russian receipts often print the seller ("ООО \"...\"", "ИП ...") below the cash-register header,
+    # past the first 8 rows: any cell that STARTS with a legal form, if it names something
+    for row in rows[8:]:
+        for c in row.cells:
+            name = _legal_name(c.text)
+            if name and LEGAL_PREFIX.search(name) and sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) >= 3:
+                return name
+    return None
 
 
 def _merchant(rows: list[Row]) -> tuple[str, str | None]:
