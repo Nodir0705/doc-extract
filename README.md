@@ -326,6 +326,8 @@ Changes, one commit each (dev receipts that flipped):
 No other dev set changed. Tried and dropped:
 - "баланс" (a loyalty-points date) as a non-sale date word: 0 fixed, 2 broken.
 - OpenCV's WeChat QR detector: 35 of 72 decoded, vs 32 for zxing, at 5 s vs 0.1 s per photo.
+- QR fallbacks on the 40 undecoded photos (page halves enlarged 1.5x, 2x upscale, sharpening,
+  tiles, inverted/fixed-threshold binarizers): at most 2 more decodes, and no scored field changed.
 
 **QR code + VLM, Uzbek dev** (`run_vlm score --qr`):
 - With the QR fields, Xiaomi-OCR-0's receipt number rises from 29.2 to 58.3% and its fiscal sign from 65.3 to 80.6%.
@@ -458,7 +460,8 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
    - INN (36 misses left, 25 of them with digits the OCR misread);
    - totals printed only on the payment row ("БЕЗНАЛИЧНЫМИ =785.00");
    - items F1 (59%).
-4. **QR decode rate** (32 of 72 Uzbek photos): crop and upscale around the fiscal block.
+4. **QR decode rate** (32 of 72 Uzbek photos): simple crops and upscaling add at most 2; the
+   rest probably needs a QR-finder model or sharper photos.
 5. **Hybrid:**
    - Tie policy on Uzbek, once fresh receipts exist.
    - Keep a VLM value only if the OCR text contains it (LMDX-style grounding).
