@@ -70,3 +70,37 @@ def combine(rules: Receipt, vlm: Receipt, lines, rm) -> Receipt:
         if abs(_items_sum(vlm) - out.total) < abs(_items_sum(out) - out.total):
             out.items = vlm.items
     return out
+
+
+def confidence(rules: Receipt, vlm: Receipt, out: Receipt, lines, rm, qr=None) -> dict[str, bool]:
+    """Per-field confidence of the combined receipt `out` (True = high), for review routing as
+    commercial receipt APIs do. A field is high when two independent readings agree or the receipt
+    proves it:
+    - the QR code gave it (exact), or rules and VLM agree;
+    - total: also when the printed evidence is strong (>= 3: e.g. printed twice and the items add up);
+    - date: day and month suffice (Xiaomi-OCR-0 rewrites "17.10.25" with a wrong year); neither
+      reading finding a date (restaurant bills) leaves nothing to check;
+    - tax ID: also a Russian INN with correct check digits.
+    Chosen on dev (round 4): high totals were right 98.5-100% of the time on all four dev sets."""
+    from eval.field_metrics import name_close
+    rows = rm.group_rows(lines)
+    fs = lambda r: r.fiscal.fiscal_sign if r.fiscal else None             # noqa: E731
+    tid = out.merchant_tax_id
+    return {
+        "total": bool(rules.total and rules.total == vlm.total)
+                 or total_evidence(out.total, rows, rm, (rules, vlm)) >= 3,
+        "date": bool(qr and qr.when) or (rules.date is None and vlm.date is None)       # no date printed
+                or (rules.date is not None and vlm.date is not None
+                    and (rules.date.month, rules.date.day) == (vlm.date.month, vlm.date.day)),
+        "receipt_number": bool(qr and qr.receipt_number)
+                          or bool(rules.receipt_number and rules.receipt_number == vlm.receipt_number),
+        "fiscal_sign": bool(qr and qr.fiscal_sign) or bool(fs(rules) and fs(rules) == fs(vlm)),
+        "tax_id": bool(tid) and (tid == rules.merchant_tax_id == vlm.merchant_tax_id
+                                 or (len(tid) in (10, 12) and rm._ru_inn(tid))),
+        "merchant_name": bool(rules.merchant_name) and name_close(rules.merchant_name, vlm.merchant_name),
+    }
+
+
+def needs_review(conf: dict[str, bool]) -> bool:
+    """A receipt goes to a person unless its total AND date are high-confidence."""
+    return not (conf["total"] and conf["date"])

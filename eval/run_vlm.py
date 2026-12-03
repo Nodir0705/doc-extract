@@ -99,13 +99,14 @@ def score(args) -> None:
         raise SystemExit("sealed sets need --rules-ref <commit of the last sealed measurement of the rules>")
     rm = _rules_module(args.rules_ref)
     extract = rm.extract
-    from engines.hybrid import combine
+    from engines.hybrid import combine, confidence, needs_review
     cls = MODELS[args.model]
     engine = _ppocr()
     for s in args.sets:
         sums = {k: defaultdict(float) for k in ("rules", "vlm", "hybrid", "combine")}
         counts, missing, latency, per = defaultdict(int), 0, [], []
         only = {"rules": defaultdict(int), "vlm": defaultdict(int)}      # paired: right for one engine only
+        conf_n, conf_ok, auto, auto_wrong = defaultdict(int), defaultdict(float), 0, 0  # review routing (combine)
         for image, gold, rid in images(s):
             ocr = cached_read(engine, image)
             path = cache_path(cls.name, cls.model_id, args.task, image, ocr.rotation, int(args.max_mp * 1e6))
@@ -116,6 +117,7 @@ def score(args) -> None:
             latency.append(d["latency_ms"])
             pred = to_receipt(args.task, d["raw"], extract)
             rules = extract(ocr.lines)
+            q = None
             if args.qr:                                  # round 3: fiscal fields from the QR code, every column
                 from engines import fiscal_qr
                 q = fiscal_qr.cached_decode(image)
@@ -124,7 +126,17 @@ def score(args) -> None:
             # the combined system is scored on a sealed set only on request (--combine), once its
             # design is frozen on dev; otherwise its column stays empty there
             show_combine = s not in SEALED or args.combine
-            sc = compare(combine(rules, pred, ocr.lines, rm), gold) if show_combine else {}
+            comb = combine(rules, pred, ocr.lines, rm) if show_combine else None
+            sc = compare(comb, gold) if comb is not None else {}
+            if comb is not None:                         # round 4: which answers would go to a person?
+                conf = confidence(rules, pred, comb, ocr.lines, rm, q)
+                for f, high in conf.items():
+                    if f in sc:
+                        conf_n[(f, high)] += 1
+                        conf_ok[(f, high)] += sc[f]
+                if not needs_review(conf):
+                    auto += 1
+                    auto_wrong += sc.get("total", 1) < 1 or sc.get("date", 1) < 1
             for f in sv:
                 sums["rules"][f] += sr[f]
                 sums["vlm"][f] += sv[f]
@@ -151,6 +163,16 @@ def score(args) -> None:
                     b, c = only["rules"][f], only["vlm"][f]
                     line += f"   {b:10d} {c:8d}  {mcnemar(b, c):9.3f}"
                 print(line)
+        if auto or conf_n:
+            print(f"    review routing (combine): auto-accepted {auto}/{done} ({auto / max(1, done):.0%}), "
+                  f"total or date wrong among them {auto_wrong}")
+            parts = []
+            for f in ("total", "date", "tax_id", "receipt_number", "fiscal_sign", "merchant_name"):
+                hi, lo = conf_n[(f, True)], conf_n[(f, False)]
+                if hi + lo:
+                    parts.append(f"{f} high {hi}/{hi + lo} ({conf_ok[(f, True)] / max(1, hi):.0%} right), "
+                                 f"low {lo} ({conf_ok[(f, False)] / max(1, lo):.0%} right)")
+            print("    field confidence: " + "; ".join(parts))
         if per and args.dump:
             out = Path(f"results/vlm_{cls.name}_{args.task}_{s}.json")
             out.write_text(json.dumps(per, ensure_ascii=False, indent=1, default=str), encoding="utf-8")

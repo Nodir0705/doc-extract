@@ -50,3 +50,21 @@ def test_when_neither_item_list_adds_up_the_closer_one_wins():
     vlm = Receipt(merchant_name="", total=Decimal("100.00"), items=[
         LineItem(name="A", total_price=Decimal("40.00")), LineItem(name="B", total_price=Decimal("50.00"))])
     assert [i.name for i in combine(rules, vlm, ocr, rm).items] == ["A", "B"]      # 90 is closer to 100 than 40
+
+
+def test_confidence_high_when_readings_agree_or_the_receipt_proves_it():
+    import datetime as dt
+    from engines.fiscal_qr import parse_url
+    from engines.hybrid import confidence, needs_review
+    ocr = lines("Non | 5 000.00", "JAMI | 5 000.00", "Naqd | 5 000.00")
+    rules = Receipt(merchant_name="ABC MCHJ", total=Decimal("5000"), date=dt.date(2025, 10, 17))
+    vlm = Receipt(merchant_name="ABC MCHJ", total=Decimal("5000"), date=dt.date(2015, 10, 17))   # wrong year
+    out = combine(rules, vlm, ocr, rm)
+    conf = confidence(rules, vlm, out, ocr, rm)
+    assert conf["total"] and conf["date"] and conf["merchant_name"] and not needs_review(conf)
+    other = Receipt(merchant_name="", total=Decimal("7000"), date=dt.date(2025, 3, 1))
+    conf = confidence(rules, other, combine(rules, other, ocr, rm), ocr, rm)
+    assert not conf["date"] and needs_review(conf)
+    qr = parse_url("https://ofd.soliq.uz/check?t=XX000000000000&r=1234&c=20251017120000&s=123456789012")
+    conf = confidence(rules, other, combine(rules, other, ocr, rm), ocr, rm, qr)
+    assert conf["date"] and conf["receipt_number"] and conf["fiscal_sign"]
