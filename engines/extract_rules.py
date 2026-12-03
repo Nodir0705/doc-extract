@@ -76,6 +76,9 @@ def _repair_amounts(text: str) -> str:
 _CURRENCY_SUFFIX = {"so", "som", "sum", "s", "uzs", "rp", "rm", "idr", "usd", "сум", "руб", "р"}
 
 
+_DATE_SPAN = re.compile(r"(?<![\d.,])\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})(?![\d.,])")
+
+
 def amounts_in(text: str) -> list[Decimal]:
     """All money-looking numbers in a text, left to right.
 
@@ -84,8 +87,13 @@ def amounts_in(text: str) -> list[Decimal]:
     """
     out = []
     text = _repair_amounts(text)
+    dates = [d.span() for d in _DATE_SPAN.finditer(text)]
     for m in _NUMBER.finditer(text):
         token = m.group().strip()
+        if any(a <= m.start() < b for a, b in dates):     # "05/10/2025": a date, not three numbers
+            continue
+        if re.search(r"№\s*$", text[:m.start()]):         # "Продажа №1949": a document number
+            continue
         if m.start() >= 1 and text[m.start() - 1] in ".," and (m.start() < 2 or not text[m.start() - 2].isdigit()) \
                 and not re.search(r"[.,]\d{1,2}$", token):
             continue                                       # ".00" alone is a misread; in "ИТОГ: ..39.99" the dots lead
@@ -133,7 +141,8 @@ NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items"
 # Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
 # not the amount paid (but "Sub Total" still ends the item region).
 NOT_TOTAL_VOTE = NOT_TOTAL + ("qty", "quantity", "sub", "excl*", "saving*", "qos", "q0s", "qq5", "oqs", "0qs",
-                              "date")       # "Due Date: 12/05/2018"
+                              "date",       # "Due Date: 12/05/2018"
+                              "без скид*", "бе3 скид*")    # "ИТОГО БЕЗ СКИДКИ": the amount before the discount
 HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата", "date", "chek", "check", "чек", "receipt",
                 "manzil", "адрес", "tel", "тел", "telefon", "телефон", "phone", "kassir", "кассир", "tax id")
 NOISE_WORDS = VAT_WORDS + ("nagd", "nagdsiz", "mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",

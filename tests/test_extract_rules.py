@@ -472,3 +472,10 @@ def test_item_split_over_cells_and_name_on_the_same_line():
     # a price label before the numbers is no name: the name is the row above
     r = receipt("Sut 1L", "Narxi: 3400.00*1Wt.=3400.00", "Jami | 3400.00")
     assert [i.name for i in r.items] == ["Sut 1L"]
+
+
+def test_total_before_discount_dates_and_document_numbers_are_not_the_total():
+    r = receipt("Хлеб | 338.00", "Итого без скидки | 507.00", "Скидка | 169.00", "ИТОГ | 338.00")
+    assert r.total == Decimal("338.00")
+    assert Decimal("2025") not in amounts_in("Дата изготовления: 05/10/2025 13:31")
+    assert amounts_in("Продажа №1949") == []
