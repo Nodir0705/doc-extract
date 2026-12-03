@@ -25,7 +25,7 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Measurement: text CER, field accuracy, dev scoreboard (+ per-receipt diff), sealed tests | ✅ done |
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
 | Round 2 rules | ✅ measured once on the sealed tests (small gains, no field dropped): [Round 2](#round-2-results-2026-12-03) |
-| Round 3: fiscal QR code, Russian receipts | 🚧 dev: [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts) |
+| Round 3: fiscal QR code, Russian receipts | ✅ measured once on the sealed tests: [Round 3](#round-3-results-2026-12-03-fiscal-qr-code-and-russian-receipts) |
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
@@ -287,10 +287,10 @@ items 80.5 → 83.8%. Xiaomi-OCR-0 alone does not use rules and is unchanged.
 
 ---
 
-## Round 3 (dev): fiscal QR code and Russian receipts
+## Round 3 results (2026-12-03): fiscal QR code and Russian receipts
 
-Started on 2026-12-03 right after the round-2 sealed measurement, same protocol. Dev only: the
-round-3 rules have not been measured on any sealed set.
+Started on 2026-12-03 right after the round-2 sealed measurement, same protocol. Closed the same
+day with one sealed measurement (commit `c097064`, see the end of this section).
 
 **Fresh Uzbek receipts from the web: none found by a limited search.** The search covered:
 - dataset sites (Hugging Face, Kaggle, Roboflow Universe, Wikimedia Commons, GitHub), with no
@@ -342,8 +342,8 @@ What this shows:
   dates and gets the year of "dd.mm.yy" wrong ("18.10.25" becomes "2015-10-18"). 36 of its
   60 dev misses have the right day and month but another year. The rules-first hybrid avoids
   this.
-- **Round-3 rules are not in this table.** They were written on Russian dev (INN 72%, seller
-  79%) but have not been measured on any sealed set.
+- **Round-3 rules are not in this table.** They were written on Russian dev; their sealed result
+  is at the end of this section.
 
 **What production systems do** (survey with sources: [docs/research-2026-12-03.md](docs/research-2026-12-03.md)):
 - Uzbek receipt apps read the fiscal QR code instead of the printed text.
@@ -385,6 +385,50 @@ No other dev set changed. Tried and dropped:
 - With the QR fields, Xiaomi-OCR-0's receipt number rises from 29.2 to 58.3% and its fiscal sign from 65.3 to 80.6%.
 - The evidence hybrid reaches 100% on total, date and receipt number, and 94.4% on fiscal sign.
 - The QR link carries no total, VAT, tax ID or items. Uzbek apps fetch those from the soliq.uz check page. This project stays offline and sends no receipt data anywhere.
+
+**Sealed test, round 2 → round 3**, measured once. Round 2 = commit `0873a93`; round 3 =
+commit `c097064` plus the QR stage. Same OCR cache (no OCR-engine file changed). Receipts
+fixed / broken by the change are paired on the same receipts (exact McNemar p):
+
+| Set | Field | Round 2 → round 3 |
+|---|---|---|
+| SROIE test (428), CORD test (95) | every field | no receipt changed |
+| uzbek-fresh (5) | receipt number | 4/5 → **5/5** (the QR code) |
+| | tax ID | 2/4 → **3/4** |
+| | other fields | unchanged |
+| Russian test (144) | Total | 86.8 → **93.8%** (11 fixed, 1 broken; p=0.006) |
+| | Date | 88.6 → 89.3% (1 fixed) |
+| | INN | 0.0 → **72.1%** (93 fixed) |
+| | Seller | 13.7 → **68.3%** (76 fixed) |
+| | Items F1 | 44.5 → 53.8% |
+| Russian new shops (37) | Total | 89.2 → 94.6% (2 fixed) |
+| | Date | 91.7 → 91.7% |
+| | INN | 0.0 → **70.6%** (24 fixed) |
+| | Seller | 20.0 → **48.6%** (10 fixed; p=0.002) |
+| | Items F1 | 48.7 → 50.4% |
+
+The Russian rules carry over to new shops for INN (70.6% vs 72.3% on dev) and totals, much less
+for the seller (48.6% vs 78.7% on dev: most dev and test receipts come from a few shops) and
+hardly for items.
+
+The same sitting with the round-3 rules + QR in every column (`--rules-ref c097064 --combine
+--qr`, Xiaomi-OCR-0 with the QR fields):
+
+| Set | Field | Rules | Xiaomi-OCR-0 | Rules + Xiaomi by evidence |
+|---|---|---|---|---|
+| Russian test (144) | Total | 93.8% | 95.8% | **97.2%** |
+| | Date / INN | 89.3% / 72.1% | 59.3% / 18.6% | **92.1% / 75.2%** |
+| | Seller / items F1 | **68.3%** / 53.8% | 28.8% / 55.2% | **68.3% / 58.5%** |
+| Russian new shops (37) | Total | 94.6% | **97.3%** | **97.3%** |
+| | Date / INN | 91.7% / 70.6% | 63.9% / 23.5% | **94.4% / 73.5%** |
+| | Seller / items F1 | **48.6%** / 50.4% | 25.7% / 45.9% | **48.6% / 55.9%** |
+| uzbek-fresh (5) | receipt no. / fiscal sign | 5/5, 5/5 | 5/5, 5/5 | 5/5, 5/5 |
+| | tax ID / shop | 3/4, 4/4 | 2/4, 2/4 | **4/4**, 4/4 |
+| | items F1 | 1.0/5 | 2.0/5 | 2.0/5 |
+
+With the QR code, the Uzbek fiscal fields no longer separate the engines on uzbek-fresh. The
+evidence hybrid is the best Russian system on every field except a tie on the seller.
+SROIE and CORD are unchanged from round 2 (no rule change reached them).
 
 ---
 
@@ -509,19 +553,17 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
 
    The 5 uzbek-fresh receipts are far too few to rank the engines on Uzbek, the question
    this project asks.
-2. **Close round 3** with one sealed measurement: SROIE test, CORD test, uzbek-fresh and the
-   Russian test. The Russian baseline is in [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts).
-3. **Russian dev:**
+2. **Russian dev:**
    - INN (36 misses left, 25 of them with digits the OCR misread);
    - totals printed only on the payment row ("БЕЗНАЛИЧНЫМИ =785.00");
    - items F1 (59%).
-4. **QR decode rate** (32 of 72 Uzbek photos): simple crops and upscaling add at most 2; the
+3. **QR decode rate** (32 of 72 Uzbek photos): simple crops and upscaling add at most 2; the
    rest probably needs a QR-finder model or sharper photos.
-5. **Hybrid:**
+4. **Hybrid:**
    - Tie policy on Uzbek, once fresh receipts exist.
    - Keep a VLM value only if the OCR text contains it (LMDX-style grounding).
    - A per-field confidence that sends unsure fields to review, as the commercial receipt APIs do.
-6. VLM speed (`causal_conv1d` / `flash-linear-attention`, or vLLM); fine-tune a small VLM on
+5. VLM speed (`causal_conv1d` / `flash-linear-attention`, or vLLM); fine-tune a small VLM on
    synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
