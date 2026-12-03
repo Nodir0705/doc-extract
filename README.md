@@ -445,12 +445,20 @@ Started right after the round-3 sealed measurement, same protocol. Dev only so f
 | Without change, the amount paid (card + cash) checks the voted total; it wins when printed on more rows or the items add up to it | Russian total 90.9 → **93.0%** (+3), Uzbek total 97.2 → **98.6%** (+1) |
 | The bank of a card slip and the fiscal data operator ("ОФД") are not the seller; "ОНЛАЙН-КАССА", "АТОЛ" are not the brand | Russian seller 78.7 → 80.1% (+2) |
 | Russian item names: a name cell left of "price*qty=total" on the same row; "НДС" read as "HAC", "ТОВАР", "ПРИХОД" are no names | Russian items F1 59.6 → **69.7%** (32 better, 2 worse) |
+| Indonesian tax words "PB1" (restaurant tax), "Pajak", "PPN" are VAT keywords | CORD val VAT 76.1 → **82.6%** (+4 / −1) |
 
 No other dev set changed. Tried and dropped:
 - Ties to the VLM: Russian +8 receipts, but SROIE dev −2 and Uzbek −1.
 - The VLM's item list whenever it adds up: Uzbek −1.7 points.
 - Abbreviating spelled-out legal forms ("ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ" → "ООО"): 3
   labels keep them as printed.
+- Month-first dates on receipts with "$" (the synthetic English receipts use US dates):
+  synthetic +1, but Uzbek −1 and SROIE −2, because some of those receipts print "$" too.
+- A parser for column tables ("name | price | VAT | qty | total"): only 8 of 143 Russian dev
+  receipts use one, so it was not written.
+
+Not fixable by rules: all 4 remaining Uzbek fiscal-sign misses have digits the OCR misread,
+on photos whose QR code does not decode.
 
 Not fixable by rules: 9 of the 11 Uzbek tax-ID misses have digits the OCR misread ("/" or "."
 for a digit), and Uzbek IDs have no known check digit to repair them.
