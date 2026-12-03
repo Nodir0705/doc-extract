@@ -315,6 +315,34 @@ items F1 45%. Caveats:
 - **Label noise:** the labels are machine-assisted; some sellers are spelled with zeros for "ООО",
   and some years contradict the print. Treat p-values as indicative.
 
+**Russian sealed test: rules vs Xiaomi-OCR-0**, measured once. Every rules column uses the
+round-2 rules (commit `0873a93`, written before any Russian receipt was seen; no QR stage).
+Xiaomi runs with the kie4 prompt at 2.5 MP. The dataset (April 2026) is older than both VLMs, so
+it may be in their training data. p = exact McNemar, rules vs Xiaomi.
+
+| Set | Field | Rules | Xiaomi-OCR-0 | p | Rules + Xiaomi fallback | Rules + Xiaomi by evidence |
+|---|---|---|---|---|---|---|
+| Russian test (144) | Total | 86.8% | **95.8%** | 0.011 | 86.8% | **95.8%** |
+| | Date (n=140) | 88.6% | 59.3% | <0.001 | **91.4%** | **91.4%** |
+| | INN (n=129) | 0.0% | **18.6%** | <0.001 | **18.6%** | **18.6%** |
+| | Seller (n=139) | 13.7% | **28.8%** | 0.001 | 13.7% | 13.7% |
+| | Items F1 | 44.5% | 55.2% | — | 50.3% | **60.1%** |
+| New shops only (37) | Total | 89.2% | **97.3%** | 0.38 | 89.2% | **97.3%** |
+| | Date (n=36) | 91.7% | 63.9% | 0.006 | **94.4%** | **94.4%** |
+| | INN (n=34) | 0.0% | **23.5%** | 0.008 | **23.5%** | **23.5%** |
+| | Seller (n=35) | 20.0% | 25.7% | 0.73 | 20.0% | 20.0% |
+| | Items F1 | 48.7% | 45.9% | — | 48.7% | **55.4%** |
+
+What this shows:
+- **Evidence hybrid:** on Russian receipts it is the best total system, and on the full test
+  also the best on dates and items. Its settings were frozen on Uzbek and English dev before
+  this measurement.
+- **Xiaomi dates (59%) are unexplained.** It could be the model or how its date strings are
+  parsed. Checking that needs Xiaomi outputs on Russian dev (not generated yet), not on this
+  sealed set.
+- **Round-3 rules are not in this table.** They were written on Russian dev (INN 72%, seller
+  79%) but have not been measured on any sealed set.
+
 **What production systems do** (survey with sources: [docs/research-2026-12-03.md](docs/research-2026-12-03.md)):
 - Uzbek receipt apps read the fiscal QR code instead of the printed text.
 - Commercial receipt APIs return a per-field confidence and send low scores to human review.
