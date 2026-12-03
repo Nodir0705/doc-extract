@@ -26,10 +26,11 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
 | Round 2 rules | ✅ measured once on the sealed tests (small gains, no field dropped): [Round 2](#round-2-results-2026-12-03) |
 | Round 3: fiscal QR code, Russian receipts | ✅ measured once on the sealed tests: [Round 3](#round-3-results-2026-12-03-fiscal-qr-code-and-russian-receipts) |
+| Round 4: hybrid arbitration, Russian totals / sellers / items | 🚧 dev only: [Round 4](#round-4-dev-hybrid-arbitration-russian-totals-sellers-and-items) |
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 178 passing.
+**Tests:** `uv run pytest` → 185 passing.
 
 ---
 
@@ -43,7 +44,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 178 passed
+uv run pytest -q                                      # expect: 185 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -66,21 +67,21 @@ r38, r39, r40). They were never used to write rules, so they are a small sealed 
 Latin + Cyrillic: macOS uses Arial Unicode automatically; on Linux install `fonts-noto-cjk`;
 anywhere else set `DOC_FONT=/path/to/font.ttf`.
 
-**Check your setup matches.** The dev scoreboard at the head of branch `round1` (rounds 1-2 +
-round 3 so far, measured on a Linux PC) should print approximately (±2 receipts from
+**Check your setup matches.** The dev scoreboard at the head of branch `round1` (rounds 1-3 +
+round 4 so far, measured on a Linux PC) should print approximately (±2 receipts from
 different CPUs / ONNX builds; the synthetic set also depends on the font):
 
 | Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Synthetic (90) | Russian dev (143) |
 |---|---|---|---|---|---|
-| Total | 97.2% | 94.3% | 96.9% | 97.8% | 88.8% |
+| Total | 98.6% | 94.3% | 96.9% | 97.8% | 93.0% |
 | Date | 100.0% | 97.9% | — | 93.3% | 93.5% |
 | VAT | 95.8% | — | 76.1% | 96.0% | — |
 | Tax ID | 81.7% | — | — | 95.9% | 72.3% |
 | Receipt number (fiscal) | 100.0% | — | — | — | — |
 | Fiscal sign | 94.4% | — | — | — | — |
 | Payment method | 97.0% | — | — | — | — |
-| Shop legal name | 51.6% | 95.8% | — | 97.8% | 78.7% |
-| Items F1 | 83.3% | — | 81.2% | 95.6% | 59.1% |
+| Shop legal name | 51.6% | 95.8% | — | 97.8% | 80.1% |
+| Items F1 | 83.3% | — | 81.2% | 95.6% | 69.7% |
 
 The Russian set needs `python scripts/download_external.py cdek` and
 `python -m eval.warm_cache --sets cdek-val` (the QR stage needs no download: `zxing-cpp` is a
@@ -429,6 +430,38 @@ The same sitting with the round-3 rules + QR in every column (`--rules-ref c0970
 With the QR code, the Uzbek fiscal fields no longer separate the engines on uzbek-fresh. The
 evidence hybrid is the best Russian system on every field except a tie on the seller.
 SROIE and CORD are unchanged from round 2 (no rule change reached them).
+
+---
+
+## Round 4 (dev): hybrid arbitration, Russian totals, sellers and items
+
+Started right after the round-3 sealed measurement, same protocol. Dev only so far.
+
+| Change (one commit each) | Dev effect |
+|---|---|
+| Hybrid totals: a total printed on two rows gets one more point of evidence (the total is repeated on the payment line); totals within 1% of each other keep the rules (rounding) | hybrid total, Russian 92.3 → **95.8%** (+5); Uzbek, SROIE dev, CORD val unchanged |
+| Hybrid items: when neither list adds up to the total, the list that misses it by less | hybrid items F1, CORD val 88.3 → 90.5%, Russian 65.9 → 66.8%; Uzbek unchanged |
+| A total before discount ("ИТОГО БЕЗ СКИДКИ"), numbers inside a date, numbers after "№" are not totals | Russian total 88.8 → 90.9% (+3) |
+| Without change, the amount paid (card + cash) checks the voted total; it wins when printed on more rows or the items add up to it | Russian total 90.9 → **93.0%** (+3), Uzbek total 97.2 → **98.6%** (+1) |
+| The bank of a card slip and the fiscal data operator ("ОФД") are not the seller; "ОНЛАЙН-КАССА", "АТОЛ" are not the brand | Russian seller 78.7 → 80.1% (+2) |
+| Russian item names: a name cell left of "price*qty=total" on the same row; "НДС" read as "HAC", "ТОВАР", "ПРИХОД" are no names | Russian items F1 59.6 → **69.7%** (32 better, 2 worse) |
+
+No other dev set changed. Tried and dropped:
+- Ties to the VLM: Russian +8 receipts, but SROIE dev −2 and Uzbek −1.
+- The VLM's item list whenever it adds up: Uzbek −1.7 points.
+- Abbreviating spelled-out legal forms ("ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ" → "ООО"): 3
+  labels keep them as printed.
+
+Not fixable by rules: 9 of the 11 Uzbek tax-ID misses have digits the OCR misread ("/" or "."
+for a digit), and Uzbek IDs have no known check digit to repair them.
+
+Dev, rules / Xiaomi-OCR-0 / rules + Xiaomi by evidence (in-sample for the rules and the hybrid):
+
+| Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Russian dev (143) |
+|---|---|---|---|---|
+| Total | 98.6 / 97.2 / **100%** | 94.3 / 93.6 / **97.5%** | 96.9 / 100 / 98.0% | 93.0 / 94.4 / **95.8%** |
+| Date | 100 / 98.6 / 100% | 97.9 / 98.6 / 98.9% | — | 93.5 / 56.5 / 94.9% |
+| Items F1 | 83.3 / 58.5 / 84.9% | — | 81.2 / 91.6 / 90.5% | 69.7 / 61.4 / **75.8%** |
 
 ---
 
