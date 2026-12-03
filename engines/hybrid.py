@@ -52,7 +52,9 @@ def total_evidence(t: Decimal, rows, rm, receipts: tuple[Receipt, ...]) -> int:
     return score
 
 
-def combine(rules: Receipt, vlm: Receipt, lines, rm) -> Receipt:
+def combine(rules: Receipt, vlm: Receipt, lines, rm, third: Receipt | None = None) -> Receipt:
+    """`third` (optional): a third reading, e.g. PaddleOCR-VL text + rules. It only breaks a tie of
+    evidence between the rules and the VLM total, by agreeing with the VLM."""
     rows = rm.group_rows(lines)
     out = fill_missing(rules, vlm)
     if rules.total and vlm.total and rules.total != vlm.total and \
@@ -61,6 +63,8 @@ def combine(rules: Receipt, vlm: Receipt, lines, rm) -> Receipt:
         ev = total_evidence(vlm.total, rows, rm, (rules, vlm))
         if ev > er or (ev == er and TIE_WINNER == "vlm"):
             out.total = vlm.total
+        elif ev == er and third is not None and third.total == vlm.total:
+            out.total = vlm.total                      # 2 of 3 readings (round 4, chosen on dev)
     vlm_adds_up = _close(_items_sum(vlm), out.total)
     rules_add_up = _close(_items_sum(out), out.total)
     if vlm_adds_up and (ITEMS_PREFER == "vlm" or not rules_add_up):

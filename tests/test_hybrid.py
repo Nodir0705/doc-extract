@@ -68,3 +68,12 @@ def test_confidence_high_when_readings_agree_or_the_receipt_proves_it():
     qr = parse_url("https://ofd.soliq.uz/check?t=XX000000000000&r=1234&c=20251017120000&s=123456789012")
     conf = confidence(rules, other, combine(rules, other, ocr, rm), ocr, rm, qr)
     assert conf["date"] and conf["receipt_number"] and conf["fiscal_sign"]
+
+
+def test_a_third_reading_breaks_a_tie_of_evidence():
+    ocr = lines("Total | 18,99", "Cash | 18,999")                        # both totals printed once: a tie
+    rules = Receipt(merchant_name="", total=Decimal("18.99"))
+    vlm = Receipt(merchant_name="", total=Decimal("18999"))
+    assert combine(rules, vlm, ocr, rm).total == Decimal("18.99")                  # tie keeps the rules
+    third = Receipt(merchant_name="", total=Decimal("18999"))
+    assert combine(rules, vlm, ocr, rm, third).total == Decimal("18999")           # 2 of 3 readings

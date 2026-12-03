@@ -107,6 +107,7 @@ def score(args) -> None:
         counts, missing, latency, per = defaultdict(int), 0, [], []
         only = {"rules": defaultdict(int), "vlm": defaultdict(int)}      # paired: right for one engine only
         conf_n, conf_ok, auto, auto_wrong = defaultdict(int), defaultdict(float), 0, 0  # review routing (combine)
+        n_third = 0
         for image, gold, rid in images(s):
             ocr = cached_read(engine, image)
             path = cache_path(cls.name, cls.model_id, args.task, image, ocr.rotation, int(args.max_mp * 1e6))
@@ -126,7 +127,14 @@ def score(args) -> None:
             # the combined system is scored on a sealed set only on request (--combine), once its
             # design is frozen on dev; otherwise its column stays empty there
             show_combine = s not in SEALED or args.combine
-            comb = combine(rules, pred, ocr.lines, rm) if show_combine else None
+            third = None
+            if args.tiebreak and show_combine:           # round 4: PaddleOCR-VL text + rules breaks total ties
+                P = MODELS["paddle"]
+                tp = cache_path(P.name, P.model_id, "spotting", image, ocr.rotation, 1605632)
+                if tp.exists():
+                    third = to_receipt("spotting", json.loads(tp.read_text(encoding="utf-8"))["raw"], extract)
+                    n_third += 1
+            comb = combine(rules, pred, ocr.lines, rm, third) if show_combine else None
             sc = compare(comb, gold) if comb is not None else {}
             if comb is not None:                         # round 4: which answers would go to a person?
                 conf = confidence(rules, pred, comb, ocr.lines, rm, q)
@@ -163,6 +171,8 @@ def score(args) -> None:
                     b, c = only["rules"][f], only["vlm"][f]
                     line += f"   {b:10d} {c:8d}  {mcnemar(b, c):9.3f}"
                 print(line)
+        if args.tiebreak:
+            print(f"    combine with a PaddleOCR-VL tie-break: available for {n_third}/{done} receipts")
         if auto or conf_n:
             print(f"    review routing (combine): auto-accepted {auto}/{done} ({auto / max(1, done):.0%}), "
                   f"total or date wrong among them {auto_wrong}")
@@ -202,6 +212,7 @@ def main() -> None:
     p.add_argument("--rules-ref", help="score: compare with the rules at this commit (required for sealed sets)")
     p.add_argument("--combine", action="store_true", help="score: also score engines.hybrid.combine on sealed sets")
     p.add_argument("--qr", action="store_true", help="score: take the fiscal fields from the QR code (engines.fiscal_qr)")
+    p.add_argument("--tiebreak", choices=["paddle"], help="score: a third reading breaks total ties in combine")
     args = p.parse_args()
     gen(args) if args.mode == "gen" else score(args)
 
