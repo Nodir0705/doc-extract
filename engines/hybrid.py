@@ -9,7 +9,8 @@
   adds up to it. The better-supported total wins; a tie keeps TIE_WINNER.
 - Totals within 1% of each other are a rounding question ("7.40" payable vs "7.42" incl. GST):
   the rules keep theirs, because they follow each layout's rounding convention.
-- Items: the list whose sum matches the chosen total, else the rules' list.
+- Items: the list whose sum matches the chosen total; if neither matches, the list whose sum
+  misses it by less; else the rules' list.
 
 `rules_module` is the extract_rules module whose helpers produce the evidence. For sealed sets
 pass the FROZEN module (eval.run_vlm._rules_module(ref)), never the round in progress.
@@ -61,6 +62,11 @@ def combine(rules: Receipt, vlm: Receipt, lines, rm) -> Receipt:
         if ev > er or (ev == er and TIE_WINNER == "vlm"):
             out.total = vlm.total
     vlm_adds_up = _close(_items_sum(vlm), out.total)
-    if vlm_adds_up and (ITEMS_PREFER == "vlm" or not _close(_items_sum(out), out.total)):
+    rules_add_up = _close(_items_sum(out), out.total)
+    if vlm_adds_up and (ITEMS_PREFER == "vlm" or not rules_add_up):
         out.items = vlm.items
+    elif not vlm_adds_up and not rules_add_up and out.total and vlm.items and out.items:
+        # neither list adds up (round 4, chosen on dev): the one that misses the total by less
+        if abs(_items_sum(vlm) - out.total) < abs(_items_sum(out) - out.total):
+            out.items = vlm.items
     return out

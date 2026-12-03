@@ -42,3 +42,11 @@ def test_totals_within_rounding_keep_the_rules():
     ocr = lines("Total Amt Incl GST @ 6% | 7.42", "Total Amt Payable | 7.40", "Paper | 7.42")
     rules = Receipt(merchant_name="", total=Decimal("7.40"))
     assert combine(rules, Receipt(merchant_name="", total=Decimal("7.42")), ocr, rm).total == Decimal("7.40")
+
+
+def test_when_neither_item_list_adds_up_the_closer_one_wins():
+    ocr = lines("Total | 100.00")
+    rules = Receipt(merchant_name="", total=Decimal("100.00"), items=[LineItem(name="A", total_price=Decimal("40.00"))])
+    vlm = Receipt(merchant_name="", total=Decimal("100.00"), items=[
+        LineItem(name="A", total_price=Decimal("40.00")), LineItem(name="B", total_price=Decimal("50.00"))])
+    assert [i.name for i in combine(rules, vlm, ocr, rm).items] == ["A", "B"]      # 90 is closer to 100 than 40
