@@ -502,3 +502,9 @@ def test_item_name_left_of_price_qty_total_and_vat_notes_are_no_names():
     # a barcode cell is no name: the name stays the row above
     r = receipt("SUV GAZLANMAGAN 1,5L", "BC:4700000000001 | 3400.00*1 dona=3400.00", "Jami | 3400.00")
     assert [i.name for i in r.items] == ["SUV GAZLANMAGAN 1,5L"]
+
+
+def test_indonesian_restaurant_tax_words():
+    r = receipt("Nasi Goreng | 17,272", "Subtotal | 17,272", "PB1: | 1,727", "Total | 18,999")
+    assert r.tax == Decimal("1727")
+    assert [i.name for i in r.items] == ["Nasi Goreng"]          # the tax row is no item

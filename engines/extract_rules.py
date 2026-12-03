@@ -135,7 +135,8 @@ def _after(text: str, words: tuple[str, ...]) -> str:
 TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", "tolov qilish", "umumiy tolov",
                "jami", "jani", "jam1", "jam", "итого", "итог", "нтог", "нтого", "всего", "к оплате", "общий", "общая сумма",
                "total", "grand total", "due", "to be paid", "payable")
-VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
+VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс",
+             "pb1", "pajak", "ppn")      # Indonesian: PB1 = restaurant tax, pajak = tax, PPN = VAT
 NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "nagd", "qaytim", "сдача",
                          "change")
 # Only for the total VOTE: "Total Qty", "Sub Total", "Total Sales (Excluding GST)", "TOTAL SAVING" are
@@ -281,7 +282,7 @@ def _paid_check(rows: list[Row], voted: Decimal, change_row: int | None) -> Deci
 
 # VAT / tax keyword, searched on the ORIGINAL text (so m.end() indexes it). OCR variants of QQS
 # (Q read as O or 0, S as 5) as whole words; "Sh. J. QS" = "shu jumladan QQS" with a Q dropped.
-VAT_KEY = re.compile(r"(?<![^\W\d_])(?:qqs|q[o0]s|qq5|[o0]qs|ққс|ндс|vat|tax(?:es)?|gst|hst|pst|sst)(?![^\W\d_])"
+VAT_KEY = re.compile(r"(?<![^\W\d_])(?:qqs|q[o0]s|qq5|[o0]qs|ққс|ндс|vat|tax(?:es)?|gst|hst|pst|sst|pb1|pajak|ppn)(?![^\W\d_])"
                      r"|(?<![^\W\d_])sh\.?\s*j\.?\s*q{1,2}[s5](?![^\W\d_])", re.I)
 EN_TAX = ("tax", "taxes", "gst", "hst", "pst", "sst", "vat")
 
