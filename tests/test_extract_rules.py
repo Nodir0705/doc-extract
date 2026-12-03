@@ -487,3 +487,10 @@ def test_paid_amount_beats_a_misread_total_when_the_items_add_up_to_it():
     # with change given, the paid amount is the tendered cash, not the total
     r = receipt("Хлеб | 1*385.00 =385.00", "ИТОГ | =385.00", "НАЛИЧНЫМИ | =500.00", "СДАЧА | =115.00")
     assert r.total == Decimal("385.00")
+
+
+def test_bank_and_fiscal_operator_are_not_the_seller_and_a_form_alone_takes_the_next_row():
+    assert receipt("ПАО СБЕРБАНК", "Пятёрочка", "ИТОГ | 100.00").merchant_name == "Пятёрочка"
+    assert receipt("ОНЛАЙН-КАССА", "АТОЛ", "Пятёрочка", "ИТОГ | 100.00").merchant_name == "Пятёрочка"
+    r = receipt("ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ", "\"РОМАШКА\"", "ИТОГ | 10.00")
+    assert r.merchant_name == "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"РОМАШКА\""

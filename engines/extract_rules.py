@@ -643,11 +643,28 @@ LEGAL_PREFIX = re.compile(r"^\W*(?:ooo|ооо|ип|ip|yatt|xususiy|mchj|m\.?\s*c
                           r"пао|зао|оао|нао|ао|акционерное\s+общество|общество\s+с\s+ограниченной|"
                           r"индивидуальный\s+предприниматель|000(?=\s*[\"«„]))(?![^\W\d_])", re.I)
 RU_ZEROS = re.compile(r"^(\W*)000(?=\s*[\"«„])")       # OCR reads Cyrillic "ООО" as zeros: 000 "ЛЕНТА"
+# Spelled-out Russian legal forms and their abbreviations (only to tell a form printed alone, without
+# a name; names are kept as printed, as the labels do).
+RU_FORMS = ((re.compile(r"(?i)публичное\s+акционерное\s+общество"), "ПАО"),
+            (re.compile(r"(?i)акционерное\s+общество"), "АО"),
+            (re.compile(r"(?i)общество\s+с\s+ограниченной\s+ответственност\w*"), "ООО"),
+            (re.compile(r"(?i)индивидуальный\s+предприниматель"), "ИП"))
+# Legal entities printed on a receipt that are not the seller: the bank of a card slip, the fiscal
+# data operator ("ИНН ОФД", "ООО \"Ярус\" (\"ОФД-Я\")").
+NOT_SELLER = re.compile(r"(?i)(?<![^\W\d_])(?:офд|банк|сбербанк|сеербанк|втб|тинькофф|альфа-банк)(?![^\W\d_])")
+
+
+def _ru_abbrev(name: str) -> str:
+    for form, short in RU_FORMS:
+        name = form.sub(short, name)
+    return re.sub(r"\s{2,}", " ", name).strip()
 OWNED_BY = re.compile(r"(?:owned|operated|managed)\s+by|a\s+(?:member|subsidiary)\s+of", re.I)
 
 
 def _legal_name(text: str) -> str | None:
     t = RU_ZEROS.sub(r"\1ООО", text.strip())
+    if NOT_SELLER.search(t):
+        return None
     if LEGAL_PREFIX.search(t):
         return t
     m = LEGAL_SUFFIX.search(t)
@@ -688,8 +705,11 @@ def _legal(rows: list[Row]) -> str | None:
         for text in [c.text for c in row.cells] + ([row.text] if len(row.cells) > 1 else []):
             name = _legal_name(text)
             if name:
-                # a bare marker cell ("MCHJ | \"ABC\""): the name is in the other cells of the row
-                if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", name)) < 3:
+                # a bare marker cell ("MCHJ | \"ABC\""): the name is in the other cells of the row,
+                # or, for a form printed alone ("ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ"), on the next row
+                if sum(ch.isalpha() for ch in LEGAL_PREFIX.sub("", _ru_abbrev(name))) < 3:
+                    if len(row.cells) == 1 and i + 1 < len(rows) and _name_like(rows[i + 1]):
+                        return f"{name} {rows[i + 1].text.strip()}"
                     return row.text.strip()
                 return _join_wrapped(name, rows, i, suffix_cut=not LEGAL_PREFIX.search(name))
         # a row that is only a suffix ("Sdn Bhd") ends the name printed on the row above
@@ -724,7 +744,7 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
     for i, row in enumerate(rows[:8]):
         t = _strip_title(row.text)
         if sum(ch.isalpha() for ch in t) < 3 or _has(t, HEADER_WORDS + TOTAL_WORDS + LEGAL_MARKERS + BOILERPLATE) \
-                or any(_legal_name(c.text) for c in row.cells):
+                or any(_legal_name(c.text) for c in row.cells) or NOT_SELLER.search(t):
             continue
         if len(row.cells) > 1 and all(sum(ch.isalpha() for ch in c.text) <= 4 for c in row.cells):
             continue                                       # OCR fragments of a logo: "Cele | R", "1 | Aosi"
@@ -738,7 +758,8 @@ def _merchant(rows: list[Row]) -> tuple[str, str | None]:
 
 
 # Receipt boilerplate printed at the top of some receipts, never a shop name.
-BOILERPLATE = ("thank*", "returnable", "visit*", "welcome", "shopping", "goods sold", "cashier", "please")
+BOILERPLATE = ("thank*", "returnable", "visit*", "welcome", "shopping", "goods sold", "cashier", "please",
+               "онлайн", "атол", "эвотор")      # "ОНЛАЙН-КАССА", "АТОЛ": the cash register, not the shop
 
 # Document titles printed before (or instead of) the shop name: "CHEK-INVOYS, KFC Файз".
 TITLE = re.compile(r"^\s*(?:chek[\s-]*invoys|xarid\s+cheki|kassa\s+cheki|savdo\s+cheki|(?:simplified\s+)?tax\s+invoice|"
