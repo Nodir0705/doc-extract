@@ -85,9 +85,10 @@ def amounts_in(text: str) -> list[Decimal]:
     out = []
     text = _repair_amounts(text)
     for m in _NUMBER.finditer(text):
-        if m.start() >= 1 and text[m.start() - 1] in ".," and (m.start() < 2 or not text[m.start() - 2].isdigit()):
-            continue
         token = m.group().strip()
+        if m.start() >= 1 and text[m.start() - 1] in ".," and (m.start() < 2 or not text[m.start() - 2].isdigit()) \
+                and not re.search(r"[.,]\d{1,2}$", token):
+            continue                                       # ".00" alone is a misread; in "ИТОГ: ..39.99" the dots lead
         if re.match(r"\s?%", text[m.end():]):              # "12%" and "10.00 %" are rates, not money
             continue
         glued = re.match(r"[^\W\d_]+", text[m.end():])
@@ -124,7 +125,7 @@ def _after(text: str, words: tuple[str, ...]) -> str:
 
 # "jani", "jam1": the same word as OCR often misreads it (m<->n, i<->1)
 TOTAL_WORDS = ("tolov uchun jami", "tolov uchun jani", "jami tolov", "tolandi", "tolov qilish", "umumiy tolov",
-               "jami", "jani", "jam1", "jam", "итого", "итог", "всего", "к оплате", "общий", "общая сумма",
+               "jami", "jani", "jam1", "jam", "итого", "итог", "нтог", "нтого", "всего", "к оплате", "общий", "общая сумма",
                "total", "grand total", "due", "to be paid", "payable")
 VAT_WORDS = ("qqs", "ндс", "vat", "ққс", "ққс")
 NOT_TOTAL = VAT_WORDS + ("soni", "chegirma", "скидка", "discount", "items", "naqd", "nagd", "qaytim", "сдача",

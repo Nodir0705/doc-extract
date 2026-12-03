@@ -450,3 +450,10 @@ def test_russian_legal_name_below_the_register_header():
 
 def test_date_joined_to_time_by_underscore():
     assert receipt("АВТОМАТ: 0000000000000000 17.10.25_11:21", "ИТОГ | 10.00").date == dt.date(2025, 10, 17)
+
+
+def test_dot_leaders_before_an_amount_and_misread_itog():
+    assert amounts_in("ИТОГ: ..39.99") == [Decimal("39.99")]
+    assert amounts_in("ВКЛЮЧАЯ НАЛОГИ .202.69") == [Decimal("202.69")]
+    assert amounts_in("Total .00") == []                       # a lone ".00" is still a misread
+    assert receipt("Хлеб | 1.000*39.99 =39.99", "НТОГ =39.99").total == Decimal("39.99")   # "ИТОГ" read as "НТОГ"
