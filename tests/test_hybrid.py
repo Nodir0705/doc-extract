@@ -29,3 +29,16 @@ def test_agreeing_or_unsupported_vlm_total_keeps_the_rules():
     ocr = lines("Suv | 3 400.00", "JAMI | 3 400.00")
     rules = Receipt(merchant_name="", total=Decimal("3400"))
     assert combine(rules, Receipt(merchant_name="", total=Decimal("3900")), ocr, rm).total == Decimal("3400")
+
+
+def test_a_total_printed_twice_beats_one_printed_once():
+    # the rules took an item price after a misread total word; the VLM total is on the total AND payment rows
+    ocr = lines("Бизнес | 419.00*1 =419.00", "НТОГ | =19.95", "Итог | =419.00", "БЕЗНАЛИЧНЫМИ | =419.00")
+    rules = Receipt(merchant_name="", total=Decimal("19.95"))
+    assert combine(rules, Receipt(merchant_name="", total=Decimal("419.00")), ocr, rm).total == Decimal("419.00")
+
+
+def test_totals_within_rounding_keep_the_rules():
+    ocr = lines("Total Amt Incl GST @ 6% | 7.42", "Total Amt Payable | 7.40", "Paper | 7.42")
+    rules = Receipt(merchant_name="", total=Decimal("7.40"))
+    assert combine(rules, Receipt(merchant_name="", total=Decimal("7.42")), ocr, rm).total == Decimal("7.40")
