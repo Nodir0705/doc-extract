@@ -462,3 +462,13 @@ def test_dot_leaders_before_an_amount_and_misread_itog():
 def test_russian_inn_label_misreads_and_split_digits():
     assert receipt("HHH 123456789047", "ИТОГ | 100.00").merchant_tax_id == "123456789047"    # "ИНН" read as "HHH"
     assert receipt("ИНН: 1234567 894", "ИТОГ | 100.00").merchant_tax_id == "1234567894"     # printed with a space
+
+
+def test_item_split_over_cells_and_name_on_the_same_line():
+    r = receipt("ООО \"РОМАШКА\"", "ПИРОЖОК С КАПУСТОЙ 1/80 | 79.00 | *2 =158.00",
+                "Хлеб HAC 10% 50.00*1 ШТ. =50.00", "ИТОГ | =208.00")
+    assert [(i.name, i.quantity, i.total_price) for i in r.items] == [
+        ("ПИРОЖОК С КАПУСТОЙ 1/80", Decimal(2), Decimal("158.00")), ("Хлеб", Decimal(1), Decimal("50.00"))]
+    # a price label before the numbers is no name: the name is the row above
+    r = receipt("Sut 1L", "Narxi: 3400.00*1Wt.=3400.00", "Jami | 3400.00")
+    assert [i.name for i in r.items] == ["Sut 1L"]

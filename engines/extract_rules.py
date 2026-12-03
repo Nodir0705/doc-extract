@@ -767,6 +767,25 @@ PRICE_QTY_TOTAL = re.compile(r"(?P<price>\d[\d' \u00a0.,]*\d)\s*\*\s*(?P<qty>\d+
                              r"\s*(?P<total>\d[\d' \u00a0.,]*\d)")
 
 
+# The same, over a whole row whose parts OCR split into cells: "ПИРОЖОК 1/80 | 79.00 | *2 =158.00".
+# Plain numbers only (no inner spaces), so "1/80 79.00" does not become the price "80 79.00".
+ROW_PRICE_QTY_TOTAL = re.compile(r"(?<![\d/.,])(?P<price>\d+(?:[.,]\d{1,2})?)\s*\*\s*(?P<qty>\d+(?:[.,]\d+)?)\s*"
+                                 r"[^\W\d_]*\.?\s*=\s*(?P<total>\d+(?:[.,]\d{1,2})?)(?!\d)")
+VAT_NOTE = re.compile(r"(?i)(?<![^\W\d_])(?:ндс|hac|nds|qqs)\s*\d{1,2}(?:[.,]\d+)?\s*%")   # "HAC 5%": OCR of "НДС 5%"
+DOC_TITLE_WORDS = re.compile(r"(?i)(?:кассовый|товарный)\s+чек")
+PRICE_LABEL = re.compile(r"(?i)\W*(?:narxi?|narx|цена|price|summa|сумма|стоимость)\W*")
+
+
+def _inline_name(text: str) -> str:
+    """Item name printed on the same line before "price*qty=total", or "" if that text is only a
+    label ("Narxi:") or a VAT note ("НДС 5%"): then the name is on the row above."""
+    t = DOC_TITLE_WORDS.sub(" ", VAT_NOTE.sub(" ", text))
+    t = re.sub(r"\s{2,}", " ", t).strip(" .:;|-")
+    if sum(ch.isalpha() for ch in t) < 3 or text.rstrip().endswith(":") or PRICE_LABEL.fullmatch(t):
+        return ""
+    return _clean_name(t)
+
+
 def _qty(text: str) -> Decimal | None:
     try:
         if text.startswith("("):
@@ -856,7 +875,7 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 continue
             r = PRICE_QTY_TOTAL.search(cell.text)
             if r and parse_amount(r["total"]) is not None:
-                name = _find_name(rows, i, used, window=2)
+                name = _inline_name(cell.text[:r.start()]) or _find_name(rows, i, used, window=2)
                 items.append(LineItem(name=name or "?", quantity=_qty(r["qty"]),
                                       unit_price=parse_amount(r["price"]), total_price=parse_amount(r["total"])))
                 used.add(i)
@@ -902,6 +921,13 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 items.append(LineItem(name=name or "?", quantity=qty, unit_price=price, total_price=line_total))
             used.add(i)
             break
+        else:                                              # no cell held a whole item: try the row
+            r = ROW_PRICE_QTY_TOTAL.search(row.text) if len(row.cells) > 1 and not _MASKED.search(row.text) else None
+            if r and parse_amount(r["total"]) is not None:
+                name = _inline_name(row.text[:r.start()]) or _find_name(rows, i, used, window=2)
+                items.append(LineItem(name=name or "?", quantity=_qty(r["qty"]),
+                                      unit_price=parse_amount(r["price"]), total_price=parse_amount(r["total"])))
+                used.add(i)
     paid = _paid(rows)
     ceiling = max([total or Decimal(0), paid["cash"] + paid["card"]] +
                   [v for r in rows if any(_has(c.text, TOTAL_WORDS) for c in r.cells) for v in amounts_in(r.text)])
