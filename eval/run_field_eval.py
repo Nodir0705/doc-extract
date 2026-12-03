@@ -27,6 +27,10 @@ FIELDS = ["total", "date", "receipt_number", "tax_id", "fiscal_sign", "vat", "pa
 UZBEK_FRESH = {"h15", "h16", "r38", "r39", "r40"}
 
 
+def _shop_key(name: str | None) -> str:
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
 def samples(name: str):
     """Yields (image, gold Receipt, group, receipt_id). group = split for real data, language for synth."""
     if name in ("uzbek", "uzbek-fresh"):
@@ -47,6 +51,17 @@ def samples(name: str):
         for s in load_cdek(split):
             # Russian receipts: cdek test = SEALED test data; cdek val = DEV data
             yield s.image, s.label, "test" if split == "test" else "dev", s.receipt_id
+    elif name == "cdek-new":
+        # the sealed test receipts from shops that never appear in dev: 93 of the 129 test receipts with
+        # an INN share it with a dev receipt, so the full test is mostly a same-shop test
+        from loaders.cdek_ru import load as load_cdek
+        dev = load_cdek("val")
+        seen_inn = {s.label.merchant_tax_id for s in dev if s.label.merchant_tax_id}
+        seen_name = {_shop_key(s.label.merchant_name) for s in dev if s.label.merchant_name}
+        for s in load_cdek("test"):
+            inn, key = s.label.merchant_tax_id, _shop_key(s.label.merchant_name)
+            if (inn or key) and inn not in seen_inn and key not in seen_name:
+                yield s.image, s.label, "test", s.receipt_id
     elif name == "sroie":
         from loaders.sroie import load as load_sroie
         for s in load_sroie()[0]:
@@ -60,7 +75,7 @@ def samples(name: str):
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--data", choices=["uzbek", "uzbek-fresh", "synth", "cord", "cord-val", "sroie", "cdek", "cdek-val"], default="uzbek")
+    p.add_argument("--data", choices=["uzbek", "uzbek-fresh", "synth", "cord", "cord-val", "sroie", "cdek", "cdek-val", "cdek-new"], default="uzbek")
     p.add_argument("--split", default=None, help="only this group (e.g. dev). Look at TEST once, at the end")
     p.add_argument("--det", default="small")
     p.add_argument("--no-orient", action="store_true")
