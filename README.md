@@ -75,12 +75,12 @@ different CPUs / ONNX builds; the synthetic set also depends on the font):
 | Total | 97.2% | 94.3% | 96.9% | 97.8% | 88.8% |
 | Date | 100.0% | 97.9% | — | 93.3% | 93.5% |
 | VAT | 95.8% | — | 76.1% | 96.0% | — |
-| Tax ID | 81.7% | — | — | 95.9% | 39.2% |
+| Tax ID | 81.7% | — | — | 95.9% | 72.3% |
 | Receipt number (fiscal) | 100.0% | — | — | — | — |
 | Fiscal sign | 94.4% | — | — | — | — |
 | Payment method | 97.0% | — | — | — | — |
 | Shop legal name | 51.6% | 95.8% | — | 97.8% | 78.7% |
-| Items F1 | 83.3% | — | 81.2% | 95.6% | 51.7% |
+| Items F1 | 83.3% | — | 81.2% | 95.6% | 59.1% |
 
 The Russian set needs `python scripts/download_external.py cdek` and
 `python -m eval.warm_cache --sets cdek-val` (the QR stage needs no download: `zxing-cpp` is a
@@ -317,6 +317,8 @@ Changes, one commit each (dev receipts that flipped):
 |---|---|
 | **Fiscal QR code** (`engines/fiscal_qr.py`): zxing-cpp decodes the `ofd.soliq.uz/check?t=&r=&c=&s=` link (fiscal module, receipt number, date-time, fiscal sign); decoded fields replace the printed-text reading | Uzbek: 32 of 72 photos decode, all 32 agree with the labels. Receipt number 93.1 → **100%** (+5), date 97.2 → **100%** (+2), fiscal sign 93.1 → 94.4% (+1) |
 | Russian INN: 10 or 12 digits with correct check digits; OCR's "MHH" for "ИНН" is a label | Russian INN 0 → 39.2% (+51); synthetic tax ID 91.8 → 95.9% (+3) |
+| More OCR forms of the INN label ("HHH", "WHH", ...); an INN printed with a space | Russian INN 39.2 → **72.3%** (+43 / −0) |
+| Items: "price*qty=total" split over cells is read over the whole row; the name printed before it on the same line (without "НДС 5%") is the item name | Russian items F1 51.7 → **59.1%** (13 better, 0 worse) |
 | Russian legal forms (АО, ПАО, ЗАО, ...; "000" read for "ООО"); a seller printed below the register header | Russian seller 18.4 → 78.7% (+87 / −2); Uzbek shop name +1 |
 | "17.10.25_11:21": an underscore between date and time | Russian date 92.0 → 93.5% (+2) |
 | Dot leaders before an amount ("ИТОГ: ..39.99"); "НТОГ" read for "ИТОГ" | Russian total 81.1 → 88.8% (+13 / −2), items F1 45.6 → 51.7% |
@@ -453,9 +455,9 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
 2. **Close round 3** with one sealed measurement: SROIE test, CORD test, uzbek-fresh and the
    Russian test. The Russian baseline is in [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts).
 3. **Russian dev:**
-   - INN on receipts where the label is not recognized (62 of 130);
+   - INN (36 misses left, 25 of them with digits the OCR misread);
    - totals printed only on the payment row ("БЕЗНАЛИЧНЫМИ =785.00");
-   - items F1 (52%).
+   - items F1 (59%).
 4. **QR decode rate** (32 of 72 Uzbek photos): crop and upscale around the fiscal block.
 5. **Hybrid:**
    - Tie policy on Uzbek, once fresh receipts exist.
