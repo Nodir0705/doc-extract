@@ -479,3 +479,11 @@ def test_total_before_discount_dates_and_document_numbers_are_not_the_total():
     assert r.total == Decimal("338.00")
     assert Decimal("2025") not in amounts_in("Дата изготовления: 05/10/2025 13:31")
     assert amounts_in("Продажа №1949") == []
+
+
+def test_paid_amount_beats_a_misread_total_when_the_items_add_up_to_it():
+    r = receipt("Хлеб | 1*385.00 =385.00", "Молоко | 1*400.00 =400.00", "НТОГ | =78.00", "БЕЗНАЛИЧНЫМИ | =785.00")
+    assert r.total == Decimal("785.00")
+    # with change given, the paid amount is the tendered cash, not the total
+    r = receipt("Хлеб | 1*385.00 =385.00", "ИТОГ | =385.00", "НАЛИЧНЫМИ | =500.00", "СДАЧА | =115.00")
+    assert r.total == Decimal("385.00")

@@ -249,13 +249,32 @@ def _total(rows: list[Row]) -> Decimal | None:
         # Rounding -0.01 / TOTAL ROUNDED 8.10"): the LATER one is the amount paid. Otherwise the
         # larger one (VAT and other fractions of the total are smaller).
         close = [v for v in tied if best - v <= best * Decimal("0.01")]
-        return max(close, key=lambda v: last_vote[v])
+        return _paid_check(rows, max(close, key=lambda v: last_vote[v]), change_row)
     paid = _paid(rows)
     if paid["cash"] + paid["card"]:
         return paid["cash"] + paid["card"]
     seen = Counter(v for row in rows for v in set(amounts_in(row.text)) if v >= 100)
     repeated = [v for v, n in seen.items() if n >= 2]
     return max(repeated) if repeated else None
+
+
+def _paid_check(rows: list[Row], voted: Decimal, change_row: int | None) -> Decimal:
+    """Without change, the amount paid (card + cash) is the total. OCR misreads the total row more
+    often than both the payment row and the item lines ("НТОГ =78.00" / "БЕЗНАЛИЧНЫМИ =785.00"),
+    so the paid amount wins when the receipt supports it better: printed on more rows, or the
+    item list adds up to it and not to the voted total."""
+    if change_row is not None:
+        return voted
+    paid = _paid(rows)
+    p = paid["cash"] + paid["card"]
+    if not p or abs(p - voted) <= voted * Decimal("0.01"):
+        return voted
+    printed = Counter(v for r in rows for v in set(amounts_in(r.text)))
+    items_sum = sum((i.total_price for i in _items(rows, _item_end(rows), None)), Decimal(0))
+
+    def support(v: Decimal) -> int:
+        return printed[v] + 2 * (abs(items_sum - v) <= v * Decimal("0.01"))
+    return p if support(p) > support(voted) else voted
 
 
 # VAT / tax keyword, searched on the ORIGINAL text (so m.end() indexes it). OCR variants of QQS
