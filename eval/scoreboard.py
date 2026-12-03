@@ -18,6 +18,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from engines import fiscal_qr
 from engines.cache import cached_read
 from engines.extract_rules import extract
 from engines.ppocr import PPOCREngine
@@ -47,6 +48,7 @@ def score_all() -> dict:
                 continue
             ocr = cached_read(engine, Path(image))
             pred = extract(ocr.lines)                    # no gold currency: rules must not depend on labels
+            pred = fiscal_qr.apply(pred, fiscal_qr.cached_decode(Path(image)))
             score = compare(pred, gold)
             for f, v in score.items():
                 sums[f] += v

@@ -9,6 +9,7 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from engines import fiscal_qr
 from engines.cache import cached_read
 from engines.extract_rules import extract
 from engines.ppocr import PPOCREngine
@@ -69,6 +70,7 @@ def main() -> None:
         receipts["ALL"].add(receipt_id)
         out = cached_read(engine, Path(image))   # OCR once; re-scoring rule changes takes seconds
         pred = extract(out.lines, currency=gold.currency)
+        pred = fiscal_qr.apply(pred, fiscal_qr.cached_decode(Path(image)))    # exact fiscal fields when the QR decodes
         score = compare(pred, gold)
         rows.append({"image": str(image), "receipt_id": receipt_id, "lang": lang, "latency_ms": out.latency_ms,
                      "rotation": out.rotation,

@@ -115,6 +115,10 @@ def score(args) -> None:
             latency.append(d["latency_ms"])
             pred = to_receipt(args.task, d["raw"], extract)
             rules = extract(ocr.lines)
+            if args.qr:                                  # round 3: fiscal fields from the QR code, every column
+                from engines import fiscal_qr
+                q = fiscal_qr.cached_decode(image)
+                pred, rules = fiscal_qr.apply(pred, q), fiscal_qr.apply(rules, q)
             sr, sv, sh = compare(rules, gold), compare(pred, gold), compare(fill_missing(rules, pred), gold)
             # the combined system is scored on a sealed set only on request (--combine), once its
             # design is frozen on dev; otherwise its column stays empty there
@@ -174,6 +178,7 @@ def main() -> None:
     p.add_argument("--dump", action="store_true", help="score: save per-receipt predictions (dev sets only)")
     p.add_argument("--rules-ref", help="score: compare with the rules at this commit (required for sealed sets)")
     p.add_argument("--combine", action="store_true", help="score: also score engines.hybrid.combine on sealed sets")
+    p.add_argument("--qr", action="store_true", help="score: take the fiscal fields from the QR code (engines.fiscal_qr)")
     args = p.parse_args()
     gen(args) if args.mode == "gen" else score(args)
 
