@@ -148,7 +148,9 @@ HEADER_WORDS = ("stir", "inn", "инн", "стир", "jshshr", "sana", "дата
 NOISE_WORDS = VAT_WORDS + ("nagd", "nagdsiz", "mxik", "mk", "ishlab", "shtrix", "kod", "код", "sh.j", "shj", "narx", "rrn",
                            "terminal", "karta", "naqd", "naqdsiz", "uzcard", "humo", "visa", "savdo", "bank",
                            "card", "qaytim", "chegirma", "smena", "kassa", "operatsiya", "javob", "versiyasi",
-                           "fiskal", "fm", "seriya", "остаток", "сдача", "скидка", "bankcard", "keshbek")
+                           "fiskal", "fm", "seriya", "остаток", "сдача", "скидка", "bankcard", "keshbek",
+                           # Russian: "HAC" = OCR of "НДС"; "ТОВАР" (OCR "TOBAP"), "ПРИХОД", "Продажа №": labels
+                           "hac", "товар", "tobap", "приход", "продажа")
 CARD_WORDS = ("naqdsiz", "nagdsiz", "karta", "bank kartasi", "plastik", "uzcard", "humo", "visa", "mastercard",
               "bankcard", "cashless", "card", "безнал*", "карт*", "банковск*")
 CASH_WORDS = ("naqd", "nagd", "naqd pul", "налич*", "cash")          # nagd: q read as g
@@ -924,7 +926,12 @@ def _items(rows: list[Row], total_row: int, total: Decimal | None = None) -> lis
                 continue
             r = PRICE_QTY_TOTAL.search(cell.text)
             if r and parse_amount(r["total"]) is not None:
-                name = _inline_name(cell.text[:r.start()]) or _find_name(rows, i, used, window=2)
+                # name: before the numbers in the same cell, else a name cell left of it on the same
+                # row ("филе Курочка Ряба | HAC 5% | 255.00*1 ШТ. =255.00"), else a row above
+                left = next((_clean_name(x.text) for x in reversed(row.cells[:c]) if _is_name_text(x.text)
+                             and sum(ch.isalpha() for ch in x.text) >= 3 and not re.search(r"\d{6}", x.text)
+                             and not x.text.rstrip().endswith(":") and not PRICE_LABEL.fullmatch(x.text)), "")
+                name = _inline_name(cell.text[:r.start()]) or left or _find_name(rows, i, used, window=2)
                 items.append(LineItem(name=name or "?", quantity=_qty(r["qty"]),
                                       unit_price=parse_amount(r["price"]), total_price=parse_amount(r["total"])))
                 used.add(i)

@@ -494,3 +494,11 @@ def test_bank_and_fiscal_operator_are_not_the_seller_and_a_form_alone_takes_the_
     assert receipt("ОНЛАЙН-КАССА", "АТОЛ", "Пятёрочка", "ИТОГ | 100.00").merchant_name == "Пятёрочка"
     r = receipt("ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ", "\"РОМАШКА\"", "ИТОГ | 10.00")
     assert r.merchant_name == "ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ \"РОМАШКА\""
+
+
+def test_item_name_left_of_price_qty_total_and_vat_notes_are_no_names():
+    r = receipt("HAC 5%", "филе Курочка Ряба | HAC 5% | 255.00*1 ШТ. =255.00", "ИТОГ | =255.00")
+    assert [(i.name, i.total_price) for i in r.items] == [("филе Курочка Ряба", Decimal("255.00"))]
+    # a barcode cell is no name: the name stays the row above
+    r = receipt("SUV GAZLANMAGAN 1,5L", "BC:4700000000001 | 3400.00*1 dona=3400.00", "Jami | 3400.00")
+    assert [i.name for i in r.items] == ["SUV GAZLANMAGAN 1,5L"]
