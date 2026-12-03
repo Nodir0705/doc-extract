@@ -337,9 +337,11 @@ What this shows:
 - **Evidence hybrid:** on Russian receipts it is the best total system, and on the full test
   also the best on dates and items. Its settings were frozen on Uzbek and English dev before
   this measurement.
-- **Xiaomi dates (59%) are unexplained.** It could be the model or how its date strings are
-  parsed. Checking that needs Xiaomi outputs on Russian dev (not generated yet), not on this
-  sealed set.
+- **Xiaomi's dates fail on two-digit years.** This was checked afterwards on Russian dev, where
+  failures may be inspected. Xiaomi ignores "copy dates exactly as printed", writes ISO
+  dates and gets the year of "dd.mm.yy" wrong ("18.10.25" becomes "2015-10-18"). 36 of its
+  60 dev misses have the right day and month but another year. The rules-first hybrid avoids
+  this.
 - **Round-3 rules are not in this table.** They were written on Russian dev (INN 72%, seller
   79%) but have not been measured on any sealed set.
 
@@ -366,6 +368,18 @@ No other dev set changed. Tried and dropped:
 - OpenCV's WeChat QR detector: 35 of 72 decoded, vs 32 for zxing, at 5 s vs 0.1 s per photo.
 - QR fallbacks on the 40 undecoded photos (page halves enlarged 1.5x, 2x upscale, sharpening,
   tiles, inverted/fixed-threshold binarizers): at most 2 more decodes, and no scored field changed.
+
+**Russian dev: round-3 rules vs Xiaomi-OCR-0** (in-sample for the rules, so not a fair test):
+
+| Field | Rules | Xiaomi-OCR-0 | Rules + Xiaomi by evidence |
+|---|---|---|---|
+| Total | 88.8% | 94.4% | 92.3% |
+| Date | 93.5% | 56.5% | 94.9% |
+| INN | 72.3% | 26.2% | 77.7% |
+| Seller | 78.7% | 34.8% | 78.7% |
+| Items F1 | 59.1% | 61.4% | 65.9% |
+
+"Ties keep the rules" costs the hybrid on totals here, as on the English sealed sets.
 
 **QR code + VLM, Uzbek dev** (`run_vlm score --qr`):
 - With the QR fields, Xiaomi-OCR-0's receipt number rises from 29.2 to 58.3% and its fiscal sign from 65.3 to 80.6%.
