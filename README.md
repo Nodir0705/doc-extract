@@ -29,7 +29,7 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 164 passing.
+**Tests:** `uv run pytest` → 178 passing.
 
 ---
 
@@ -43,7 +43,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 164 passed
+uv run pytest -q                                      # expect: 178 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -292,18 +292,28 @@ items 80.5 → 83.8%. Xiaomi-OCR-0 alone does not use rules and is unchanged.
 Started on 2026-12-03 right after the round-2 sealed measurement, same protocol. Dev only: the
 round-3 rules have not been measured on any sealed set.
 
-**Fresh Uzbek receipts from the web: too few found.** No public Uzbek receipt dataset exists
-(Hugging Face, Kaggle, Roboflow Universe, Wikimedia Commons and GitHub searched). Uzbek news
-and travel pages mostly show stock photos. About 30 pages gave 1-2 whole, legible fiscal
-receipts, too few for a test set, so none was built and uzbek-fresh stays at 5 receipts.
-15-20 fresh Uzbek receipts still need people in Uzbekistan to photograph them.
+**Fresh Uzbek receipts from the web: none found by a limited search.** The search covered:
+- dataset sites (Hugging Face, Kaggle, Roboflow Universe, Wikimedia Commons, GitHub), with no
+  Uzbek receipt dataset found;
+- text web search plus about 25 news, review and travel pages.
+
+Image search was not available: programmatic image-search requests were blocked by this
+session's permission checks, and the browser extension was not connected. The pages showed
+mostly stock photos. The one real receipt found was cut off at the left edge and failed the
+inclusion rule (a whole, legible fiscal receipt). So no test set was built, and uzbek-fresh
+stays at 5 receipts.
 
 **New: real Russian receipts.** [cdek-ocr-ru](https://huggingface.co/datasets/cdek-ocr/receipt-ocr-ru)
 (MIT) has real photos labelled with seller, INN, date, total and items (no fiscal fields, VAT or
 payment). Its val split (143 receipts) is now Russian dev and its test split (144) a new sealed
 set. No rule had been written on Russian receipts, so it measures how the rules generalize.
 Sealed baseline, measured once with the round-2 rules: total 87%, date 89%, INN 0%, seller 14%,
-items F1 45%.
+items F1 45%. Caveats:
+- **Same shops:** 93 of the 129 test receipts with an INN share it with a dev receipt (one
+  shop has 62 test receipts), so the full test mostly measures shops seen in dev. `cdek-new`
+  (37 receipts) keeps only test shops never seen in dev, chosen from labels alone.
+- **Label noise:** the labels are machine-assisted; some sellers are spelled with zeros for "ООО",
+  and some years contradict the print. Treat p-values as indicative.
 
 **What production systems do** (survey with sources: [docs/research-2026-12-03.md](docs/research-2026-12-03.md)):
 - Uzbek receipt apps read the fiscal QR code instead of the printed text.
@@ -450,10 +460,13 @@ validation, SROIE dev: totals 100 / 98.0 / 97.5% vs rules 97.2 / 96.9 / 94.3% an
 In priority order. Keep the protocol: one change at a time, measure with the scoreboard,
 keep it only if dev improves and no dev set regresses by more than one receipt.
 
-1. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs). The web
-   has almost none (round 3), so this needs people in Uzbekistan: any shop, whole receipt in
-   frame, QR code visible. The 5 uzbek-fresh receipts are far too few to rank the engines
-   on Uzbek, the question this project asks.
+1. **Collect 15-20 fresh Uzbek receipts** (mask names, card numbers, personal IDs). A limited
+   web search found none (round 3). Two ways forward:
+   - connect the Chrome extension, so image search (Yandex, Google) can be tried;
+   - ask people in Uzbekistan for photos: any shop, whole receipt in frame, QR code visible.
+
+   The 5 uzbek-fresh receipts are far too few to rank the engines on Uzbek, the question
+   this project asks.
 2. **Close round 3** with one sealed measurement: SROIE test, CORD test, uzbek-fresh and the
    Russian test. The Russian baseline is in [Round 3](#round-3-dev-fiscal-qr-code-and-russian-receipts).
 3. **Russian dev:**
