@@ -26,11 +26,11 @@ with [Status](#status-at-a-glance), [Setup on a new machine](#setup-on-a-new-mac
 | Error analysis round 1 | ✅ implemented and measured on the sealed tests: [Round 1 results](#round-1-results-2026-12-03) |
 | Round 2 rules | ✅ measured once on the sealed tests (small gains, no field dropped): [Round 2](#round-2-results-2026-12-03) |
 | Round 3: fiscal QR code, Russian receipts | ✅ measured once on the sealed tests: [Round 3](#round-3-results-2026-12-03-fiscal-qr-code-and-russian-receipts) |
-| Round 4: hybrid arbitration, Russian totals / sellers / items | 🚧 dev only: [Round 4](#round-4-dev-hybrid-arbitration-russian-totals-sellers-and-items) |
+| Round 4: hybrid arbitration, review routing, Russian totals / sellers / items | ✅ measured once on the sealed tests: [Round 4](#round-4-results-2026-12-03-hybrid-arbitration-review-routing-russian-rules) |
 | VLM engines (PaddleOCR-VL-1.6, Xiaomi-OCR-0) + rules/VLM hybrid | ✅ measured on dev and sealed sets: [VLM engines](#vlm-engines) |
 | Fine-tuning, FastAPI service, Gradio demo | ⏳ not started |
 
-**Tests:** `uv run pytest` → 185 passing.
+**Tests:** `uv run pytest` → 188 passing.
 
 ---
 
@@ -44,7 +44,7 @@ rebuilt. Plan for ~1 GB of downloads and ~20 minutes of OCR.
 git clone https://github.com/Nodir0705/doc-extract.git && cd doc-extract
 curl -LsSf https://astral.sh/uv/install.sh | sh      # or: pip install uv
 uv sync
-uv run pytest -q                                      # expect: 185 passed
+uv run pytest -q                                      # expect: 188 passed
 
 # 2. Datasets -> data/external/ (resumable; re-run if the network drops)
 uv run python scripts/download_external.py uzbek cord cord-val sroie
@@ -433,9 +433,10 @@ SROIE and CORD are unchanged from round 2 (no rule change reached them).
 
 ---
 
-## Round 4 (dev): hybrid arbitration, Russian totals, sellers and items
+## Round 4 results (2026-12-03): hybrid arbitration, review routing, Russian rules
 
-Started right after the round-3 sealed measurement, same protocol. Dev only so far.
+Started right after the round-3 sealed measurement, same protocol. Closed the same day with one
+sealed measurement (commit `1fe51d8`, end of this section).
 
 | Change (one commit each) | Dev effect |
 |---|---|
@@ -446,6 +447,8 @@ Started right after the round-3 sealed measurement, same protocol. Dev only so f
 | The bank of a card slip and the fiscal data operator ("ОФД") are not the seller; "ОНЛАЙН-КАССА", "АТОЛ" are not the brand | Russian seller 78.7 → 80.1% (+2) |
 | Russian item names: a name cell left of "price*qty=total" on the same row; "НДС" read as "HAC", "ТОВАР", "ПРИХОД" are no names | Russian items F1 59.6 → **69.7%** (32 better, 2 worse) |
 | Indonesian tax words "PB1" (restaurant tax), "Pajak", "PPN" are VAT keywords | CORD val VAT 76.1 → **82.6%** (+4 / −1) |
+| **Review routing** (`hybrid.confidence`, `needs_review`): a field is high-confidence when the QR code gave it, rules and VLM agree (dates: same day and month), the total's printed evidence is strong, or a Russian INN passes its check digits; a receipt is auto-accepted when total and date are high | auto-accepted / wrong among them: Uzbek 71/72, 0; SROIE dev 262/283, 4; CORD val 92/98, 0; Russian 109/143, 2 |
+| A third reading (PaddleOCR-VL text + the same rules) breaks ties of total evidence by agreeing with the VLM | hybrid total, CORD val 98.0 → 99.0%, Russian 95.8 → 96.5%; Uzbek, SROIE dev unchanged |
 
 No other dev set changed. Tried and dropped:
 - Ties to the VLM: Russian +8 receipts, but SROIE dev −2 and Uzbek −1.
@@ -456,6 +459,11 @@ No other dev set changed. Tried and dropped:
   synthetic +1, but Uzbek −1 and SROIE −2, because some of those receipts print "$" too.
 - A parser for column tables ("name | price | VAT | qty | total"): only 8 of 143 Russian dev
   receipts use one, so it was not written.
+- A plain 3-way majority vote (rules, Xiaomi, PaddleOCR-VL + rules): SROIE dev +2, CORD +2, but
+  Uzbek −1 and Russian −1; the tie-break above keeps the gains without the losses.
+
+On SROIE dev, PaddleOCR-VL text + rules is the best single reader of totals (274/283, vs 267
+for PP-OCR + rules and 265 for Xiaomi).
 
 Not fixable by rules: all 4 remaining Uzbek fiscal-sign misses have digits the OCR misread,
 on photos whose QR code does not decode.
@@ -463,13 +471,54 @@ on photos whose QR code does not decode.
 Not fixable by rules: 9 of the 11 Uzbek tax-ID misses have digits the OCR misread ("/" or "."
 for a digit), and Uzbek IDs have no known check digit to repair them.
 
-Dev, rules / Xiaomi-OCR-0 / rules + Xiaomi by evidence (in-sample for the rules and the hybrid):
+Dev, rules / Xiaomi-OCR-0 / rules + Xiaomi by evidence (before the PaddleOCR-VL tie-break; in-sample
+for the rules and the hybrid):
 
 | Field | Uzbek (72) | SROIE dev (283) | CORD val (98) | Russian dev (143) |
 |---|---|---|---|---|
 | Total | 98.6 / 97.2 / **100%** | 94.3 / 93.6 / **97.5%** | 96.9 / 100 / 98.0% | 93.0 / 94.4 / **95.8%** |
 | Date | 100 / 98.6 / 100% | 97.9 / 98.6 / 98.9% | — | 93.5 / 56.5 / 94.9% |
 | Items F1 | 83.3 / 58.5 / 84.9% | — | 81.2 / 91.6 / 90.5% | 69.7 / 61.4 / **75.8%** |
+
+**Sealed test, round 3 → round 4**, measured once (round 4 = commit `1fe51d8`; same OCR cache).
+Rules + QR stage, receipts fixed / broken on the same receipts:
+
+| Set | Field | Round 3 → round 4 |
+|---|---|---|
+| SROIE test (428) | every field | no receipt changed |
+| CORD test (95) | Total | 82.1 → **84.2%** (2 fixed, 0 broken) |
+| | VAT (n=41) | 73.2 → **78.0%** (4 fixed, 2 broken) |
+| | Items F1 | 71.6 → 71.8% |
+| uzbek-fresh (5) | items F1 | 1.0/5 → 2.0/5; every other field unchanged |
+| Russian test (144) | Total | 93.8 → **95.1%** (2 fixed) |
+| | Items F1 | 53.8 → **65.1%** |
+| | Date, INN, seller | unchanged |
+| Russian new shops (37) | Total | 94.6 → **100%** (2 fixed) |
+| | Items F1 | 50.4 → 54.5% |
+
+The hybrid in the same sitting (`--rules-ref 1fe51d8 --combine --qr --tiebreak paddle`; the
+Russian sets have no PaddleOCR-VL outputs, so no tie-break there):
+
+| Set | Field | Rules | Xiaomi-OCR-0 | Hybrid, round 3 → round 4 | Auto-accepted (wrong among them) |
+|---|---|---|---|---|---|
+| SROIE test (428) | Total | 81.1% | **90.7%** | 84.6 → 84.3% | 390/428 (**55**) |
+| CORD test (95) | Total | 84.2% | **97.9%** | 92.6 → 93.7% | 74/95 (0) |
+| | VAT / items F1 | 78.0% / 71.8% | 61.0% / 84.8% | 82.9 → **90.2%** / 83.8 → **86.8%** | |
+| Russian test (144) | Total | 95.1% | 95.8% | 97.2 → **97.9%** | 116/144 (5) |
+| | Items F1 | 65.1% | 55.2% | 58.5 → **68.7%** | |
+| Russian new shops (37) | Total | **100%** | 97.3% | 97.3 → **100%** | 31/37 (1) |
+| uzbek-fresh (5) | all fields | as round 3 | | | 5/5 (0) |
+
+What it shows:
+- **CORD and Russian gain on the sealed sets.** The Russian rules and the new hybrid
+  arbitration carry over: Russian total 97.9% and CORD VAT 90.2% are the best so far.
+- **SROIE is the exception.** Its total lost one receipt, and Xiaomi alone is still clearly
+  better there (90.7%).
+- **Review routing does not transfer to SROIE test.** It auto-accepts 91% with 55 wrong
+  totals or dates, against 4 on SROIE dev. On CORD, Russian and uzbek-fresh it holds (0-5
+  wrong). A likely cause, not checked on the sealed set: on unseen SROIE layouts the rules'
+  wrong total can still have strong printed evidence (e.g. a pre-tax subtotal that the items
+  add up to). Until that is fixed, routing should not be trusted on new English layouts.
 
 ---
 
@@ -594,17 +643,21 @@ keep it only if dev improves and no dev set regresses by more than one receipt.
 
    The 5 uzbek-fresh receipts are far too few to rank the engines on Uzbek, the question
    this project asks.
-2. **Russian dev:**
+2. **Use the better reader for English:** on SROIE dev, PaddleOCR-VL text + rules reads
+   totals best (274/283). Try it as the rules' input for English receipts, or as a full third
+   vote there. That needs PaddleOCR-VL outputs for the Russian sets too.
+3. **Russian dev:**
    - INN (36 misses left, 25 of them with digits the OCR misread);
-   - totals printed only on the payment row ("БЕЗНАЛИЧНЫМИ =785.00");
-   - items F1 (59%).
-3. **QR decode rate** (32 of 72 Uzbek photos): simple crops and upscaling add at most 2; the
+   - items F1 (70%): column tables, prices on a separate "СТОИМОСТЬ" row.
+4. **QR decode rate** (32 of 72 Uzbek photos): simple crops and upscaling add at most 2; the
    rest probably needs a QR-finder model or sharper photos.
-4. **Hybrid:**
+5. **Review routing on English layouts:** make "high confidence" require agreement between
+   two readers (not printed evidence alone) and re-check on SROIE dev, where it held, against
+   the next sealed measurement.
+6. **Hybrid:**
    - Tie policy on Uzbek, once fresh receipts exist.
    - Keep a VLM value only if the OCR text contains it (LMDX-style grounding).
-   - A per-field confidence that sends unsure fields to review, as the commercial receipt APIs do.
-5. VLM speed (`causal_conv1d` / `flash-linear-attention`, or vLLM); fine-tune a small VLM on
+7. VLM speed (`causal_conv1d` / `flash-linear-attention`, or vLLM); fine-tune a small VLM on
    synthetic + real data; FastAPI service + Gradio demo.
 
 Open decisions already taken: `merchant_name` = legal registered name, `merchant_brand` =
