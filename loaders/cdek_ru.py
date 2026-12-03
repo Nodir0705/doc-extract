@@ -20,7 +20,7 @@ from loaders.common import Sample
 from schemas.documents import Currency, LineItem, Receipt
 
 ROOT = Path("data/external/cdek-ocr-ru")
-FILES = {"val": "val-00000-of-00001.parquet", "test": "test-00000-of-00001.parquet"}
+FILES = {"val": "data/val-00000-of-00001.parquet", "test": "data/test-00000-of-00001.parquet"}
 NO_LABEL = {"", "не распознано", "нет", "-", "none", "null"}
 
 

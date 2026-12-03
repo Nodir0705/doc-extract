@@ -1,6 +1,6 @@
 """Download external real-world receipt datasets into data/external/.
 
-    python scripts/download_external.py uzbek cord sroie
+    python scripts/download_external.py uzbek cord sroie cdek
 
 - uzbek: Adilov001/receipt-ocr (GitHub). Real Uzbek fiscal receipts, ~80 photos + JSON ground truth.
          NO LICENSE in the repo -> use only for private evaluation, never redistribute.
@@ -8,6 +8,8 @@
          Only the test split (100 receipts, 234 MB) - enough for evaluation.
 - sroie: Voxel51/scanned_receipts (Hugging Face, CC-BY-4.0). ICDAR-2019 SROIE scanned receipts,
          labels: company, address, date, total.
+- cdek:  cdek-ocr/receipt-ocr-ru (Hugging Face, MIT). Real photos of Russian receipts, labels: seller,
+         INN, date, total, items. Only val (DEV) and test (SEALED), ~490 MB; the train split is not used.
 
 Already-downloaded files are skipped, so the script can be re-run after a network failure.
 """
@@ -83,4 +85,7 @@ if __name__ == "__main__":
             hf_dataset("cord", "naver-clova-ix/cord-v2", lambda p: p.startswith("data/validation-"))
         elif name == "sroie":
             hf_dataset("sroie", "Voxel51/scanned_receipts", lambda p: p.startswith("data/") or p.endswith(".json"))
+        elif name == "cdek":         # Russian receipts: val = DEV, test = SEALED
+            hf_dataset("cdek-ocr-ru", "cdek-ocr/receipt-ocr-ru",
+                       lambda p: p.startswith(("data/val-", "data/test-")) or p == "README.md")
         print(f"done: {name}", flush=True)
