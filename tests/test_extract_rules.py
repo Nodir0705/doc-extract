@@ -457,3 +457,8 @@ def test_dot_leaders_before_an_amount_and_misread_itog():
     assert amounts_in("ВКЛЮЧАЯ НАЛОГИ .202.69") == [Decimal("202.69")]
     assert amounts_in("Total .00") == []                       # a lone ".00" is still a misread
     assert receipt("Хлеб | 1.000*39.99 =39.99", "НТОГ =39.99").total == Decimal("39.99")   # "ИТОГ" read as "НТОГ"
+
+
+def test_russian_inn_label_misreads_and_split_digits():
+    assert receipt("HHH 123456789047", "ИТОГ | 100.00").merchant_tax_id == "123456789047"    # "ИНН" read as "HHH"
+    assert receipt("ИНН: 1234567 894", "ИТОГ | 100.00").merchant_tax_id == "1234567894"     # printed with a space

@@ -501,7 +501,8 @@ def _tax_id(rows: list[Row]) -> str | None:
     """Uzbek STIR (9 digits) / PINFL (14), or a Russian INN (10 or 12) whose check digits are right."""
     for i, row in enumerate(rows):
         if not _has(row.text, ("stir", "inn", "инн", "стир", "jshshr", "pinfl", "tax id", "tin",
-                               "mhh", "nhh", "uhh", "ihh")):       # OCR reads the Cyrillic "ИНН" as Latin "MHH"
+                               # OCR reads the Cyrillic label "ИНН" as Latin "HHH", "MHH", "WHH" ...
+                               "hhh", "mhh", "nhh", "uhh", "ihh", "whh", "vhh", "vmh")):
             continue
         for text in (row.text, rows[i + 1].text if i + 1 < len(rows) else ""):
             tokens = re.findall(r"\d+", text)
@@ -511,14 +512,20 @@ def _tax_id(rows: list[Row]) -> str | None:
             for tok in tokens:                             # "STIR: 201234567 NKM S/R: 10003547"
                 if len(tok) in (9, 14):
                     return tok
-            for a in range(len(tokens)):                   # spaced printing "317 098 869 700 15"
+            joins = []                                     # spaced printing "317 098 869 700 15", "7800000 000"
+            for a in range(len(tokens)):
                 joined = ""
                 for b in range(a, len(tokens)):
                     joined += tokens[b]
-                    if len(joined) in (9, 14):
-                        return joined
                     if len(joined) > 14:
                         break
+                    joins.append(joined)
+            for j in joins:
+                if len(j) in (10, 12) and _ru_inn(j):
+                    return j
+            for j in joins:
+                if len(j) in (9, 14):
+                    return j
     return None
 
 
