@@ -41,6 +41,12 @@ def samples(name: str):
         for s in load_cord(split):
             # CORD test = clean TEST data; CORD validation = DEV data for error analysis
             yield s.image, s.label, "test" if split == "test" else "dev", s.receipt_id
+    elif name in ("cdek", "cdek-val"):
+        from loaders.cdek_ru import load as load_cdek
+        split = "test" if name == "cdek" else "val"
+        for s in load_cdek(split):
+            # Russian receipts: cdek test = SEALED test data; cdek val = DEV data
+            yield s.image, s.label, "test" if split == "test" else "dev", s.receipt_id
     elif name == "sroie":
         from loaders.sroie import load as load_sroie
         for s in load_sroie()[0]:
@@ -54,7 +60,7 @@ def samples(name: str):
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--data", choices=["uzbek", "uzbek-fresh", "synth", "cord", "cord-val", "sroie"], default="uzbek")
+    p.add_argument("--data", choices=["uzbek", "uzbek-fresh", "synth", "cord", "cord-val", "sroie", "cdek", "cdek-val"], default="uzbek")
     p.add_argument("--split", default=None, help="only this group (e.g. dev). Look at TEST once, at the end")
     p.add_argument("--det", default="small")
     p.add_argument("--no-orient", action="store_true")

@@ -26,7 +26,7 @@ from eval.dump_failures import FIELD_VALUE
 from eval.field_metrics import compare
 from eval.run_field_eval import samples
 
-DATASETS = ["uzbek", "sroie", "cord-val", "synth"]
+DATASETS = ["uzbek", "sroie", "cord-val", "synth", "cdek-val"]
 FIELDS = ["total", "date", "vat", "tax_id", "receipt_number", "fiscal_sign", "payment", "merchant_name", "items_f1"]
 SNAP_DIR = Path("results/scoreboard")
 

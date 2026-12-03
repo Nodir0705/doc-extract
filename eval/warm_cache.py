@@ -2,7 +2,7 @@
 
     python -m eval.warm_cache                       # every DEV image the scoreboard reads
     python -m eval.warm_cache --workers 4 --threads 2
-    python -m eval.warm_cache --sets sroie-test cord uzbek-fresh   # sealed test images (OCR only, nothing is scored)
+    python -m eval.warm_cache --sets sroie-test cord uzbek-fresh cdek   # sealed test images (OCR only, nothing is scored)
 
 Every engine change (ppocr.py, orient.py, postprocess.py, base.py) invalidates the cache, and the
 scoreboard reads ~540 images one by one. Here N processes each run their own engine with a small
@@ -42,7 +42,7 @@ def images(sets: list[str]) -> list[str]:
     for s in sets:
         if s == "sroie-test":
             out += [str(i) for i, _, g, _ in samples("sroie") if g == "test"]
-        elif s in ("cord", "uzbek-fresh"):
+        elif s in ("cord", "uzbek-fresh", "cdek"):
             out += [str(i) for i, _, _, _ in samples(s)]
         else:                                           # dev sets, exactly as eval.scoreboard reads them
             out += [str(i) for i, _, g, _ in samples(s) if not (g == "test" and s != "uzbek")]

@@ -22,8 +22,8 @@ from eval.run_field_eval import samples
 
 SETS = {"uzbek": ("uzbek", None), "uzbek-fresh": ("uzbek-fresh", None), "cord-val": ("cord-val", None),
         "cord": ("cord", None), "sroie-dev": ("sroie", "dev"), "sroie-test": ("sroie", "test"),
-        "synth": ("synth", None)}
-SEALED = {"uzbek-fresh", "cord", "sroie-test"}
+        "synth": ("synth", None), "cdek-val": ("cdek-val", None), "cdek": ("cdek", None)}
+SEALED = {"uzbek-fresh", "cord", "sroie-test", "cdek"}
 FIELDS = ["total", "date", "vat", "tax_id", "receipt_number", "fiscal_sign", "payment", "merchant_name", "items_f1"]
 
 
